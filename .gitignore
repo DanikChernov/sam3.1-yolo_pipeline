@@ -1,0 +1,17 @@
+# test images
+*.png
+
+# uv housekeeping
+.python-version
+pyproject.toml
+__pycache__
+uv.lock
+
+# MacOS
+.DS_Store
+
+# misc
+.env*
+CLAUDE.md
+*.log
+logs

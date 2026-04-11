@@ -1,0 +1,62 @@
+# Development environment values
+
+namespace:
+  create: false
+
+replicaCount: 1
+
+image:
+  tag: "latest"
+
+serviceAccount:
+  create: true
+  name: "workload-sa"
+  gcpServiceAccountEmail: "sa-development@hh-product.iam.gserviceaccount.com"
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 1
+  targetCPUUtilizationPercentage: 80
+
+config:
+  logLevel: "debug"
+  logFormat: "text"
+
+env:
+  name: "development"
+  videoBucket: "hh-vision-core-videos-development"
+  pubsubSubscription: "projects/hh-product/subscriptions/vision-events-development"
+  topic_wo_status_events: "projects/hh-product/topics/dev1-wo-status-events"
+  topic_wo_status_events_dlq: "projects/hh-product/topics/dev1-wo-status-events-dlq"
+  subscription_wo_status_events: "projects/hh-product/subscriptions/dev1-wo-status-events-sub-vision"
+  subscription_wo_status_events_dlq: "projects/hh-product/subscriptions/dev1-wo-status-events-sub-dlq"
+
+secrets:
+  enabled: true
+  gcpProjectId: "hh-product"
+  syncToK8sSecrets: true
+  samsaraApiKey: "development-samsara-api-key-internal"
+  dbConnectionString: "development-db-connection-string-vision-core"
+  dbROConnectionString: "development-db-ro-connection-string-vision-core"
+
+# CronJob for video check
+cronjob:
+  enabled: true
+  schedule: "*/3 * * * *"
+  endpoint: "/video_check"
+
+# Extra debug environment variables
+extraEnv:
+  - name: DEBUG
+    value: "true"
+  - name: OTEL_TRACES_SAMPLER_ARG
+    value: "0.1"

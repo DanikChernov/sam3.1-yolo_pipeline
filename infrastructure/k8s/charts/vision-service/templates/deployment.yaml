@@ -1,0 +1,143 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "vision-service.fullname" . }}
+  labels:
+    {{- include "vision-service.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "vision-service.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "vision-service.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "vision-service.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ .Chart.Name }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            {{- range .Values.ports }}
+            - name: {{ .name }}
+              containerPort: {{ .containerPort }}
+              protocol: {{ .protocol }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "vision-service.configmapName" . }}
+          env:
+            {{- if and .Values.secrets.enabled .Values.secrets.syncToK8sSecrets }}
+            # Secrets synced from CSI driver to K8s secret
+            {{- if .Values.secrets.samsaraApiKey }}
+            - name: SAMSARA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "vision-service.fullname" . }}-secrets
+                  key: SAMSARA_API_KEY
+            {{- end }}
+            {{- if .Values.secrets.dbConnectionString }}
+            - name: DB_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "vision-service.fullname" . }}-secrets
+                  key: DB_CONNECTION_STRING
+            {{- end }}
+            {{- if .Values.secrets.dbROConnectionString }}
+            - name: DB_RO_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "vision-service.fullname" . }}-secrets
+                  key: DB_RO_CONNECTION_STRING
+            {{- end }}
+            {{- else if .Values.secrets.enabled }}
+            # Secret paths for reading from mounted files
+            - name: SECRETS_PATH
+              value: "/mnt/secrets"
+            {{- if .Values.secrets.samsaraApiKey }}
+            - name: SAMSARA_API_KEY_FILE
+              value: "/mnt/secrets/samsara-api-key"
+            {{- end }}
+            {{- if .Values.secrets.dbConnectionString }}
+            - name: DB_CONNECTION_STRING_FILE
+              value: "/mnt/secrets/db-connection-string"
+            {{- end }}
+            {{- if .Values.secrets.dbROConnectionString }}
+            - name: DB_RO_CONNECTION_STRING_FILE
+              value: "/mnt/secrets/db-ro-connection-string"
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.secrets.enabled }}
+            - name: secrets-store
+              mountPath: /mnt/secrets
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.secrets.enabled }}
+        - name: secrets-store
+          csi:
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: {{ include "vision-service.fullname" . }}-secrets
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

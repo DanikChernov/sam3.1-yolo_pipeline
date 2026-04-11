@@ -1,0 +1,209 @@
+# helm-deploy.yaml - Build image and deploy vision-service via Helm
+# 
+# Git Flow Triggers:
+#   development branch       → development namespace  (gke-non-live)
+#   release_candidate branch → release-candidate namespace (gke-non-live)
+#   staging branch           → staging namespace (gke-non-live)
+#   preview branch           → preview namespace (gke-non-live)
+#   live branch           → live namespace (gke-live)
+#
+# Substitutions (set by trigger):
+#   _ENVIRONMENT: development | release-candidate | staging | preview | live
+#   _CLUSTER: GKE cluster name
+#   _REGION: GCP region
+#   _VALUES_FILE: Helm values file name
+
+substitutions:
+  _ENVIRONMENT: 'development'
+  _CLUSTER: 'gke-non-live'
+  _REGION: 'us-central1'
+  _VALUES_FILE: 'values-development.yaml'
+  _AR_REPO: 'us-central1-docker.pkg.dev/${PROJECT_ID}/vision-core'
+
+steps:
+# Get GitHub token from Secret Manager and configure git
+  - name: gcr.io/cloud-builders/gcloud
+    entrypoint: 'bash'
+    args:
+    - '-c'
+    - |
+      git config credential.helper store
+      echo 'https://haulerhero-devops:'`gcloud secrets versions access latest --secret=GitHubCloudBuild-HTTP-TOKEN --format='get(payload.data)' | tr '_-' '/+' | base64 -d `'@github.com' > ~/.git-credentials 
+    id: 'secret-github-token'
+    waitFor: ['-']
+
+  # Set image tag from commit SHA
+  - id: 'set-image-tag'
+    name: 'gcr.io/cloud-builders/gcloud'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        # SHORT_SHA="${SHORT_SHA:-${COMMIT_SHA:0:7}}"
+        echo "${SHORT_SHA}" > /workspace/image_tag.txt
+        echo "Image tag: ${SHORT_SHA}"
+
+  # Build Docker image
+  - id: 'build-image'
+    name: 'gcr.io/cloud-builders/docker'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        IMAGE_TAG=$(cat /workspace/image_tag.txt)
+        IMAGE="${_AR_REPO}/vision-service:$${IMAGE_TAG}"
+        
+        echo "Building image: $${IMAGE}"
+        docker build -t "$${IMAGE}" -t "${_AR_REPO}/vision-service:latest" .
+        
+        echo "$${IMAGE}" > /workspace/image_name.txt
+
+  # Push Docker image
+  - id: 'push-image'
+    name: 'gcr.io/cloud-builders/docker'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        IMAGE_TAG=$(cat /workspace/image_tag.txt)
+        
+        docker push "${_AR_REPO}/vision-service:$${IMAGE_TAG}"
+        docker push "${_AR_REPO}/vision-service:latest"
+
+  # Authenticate to GKE cluster
+  - id: 'get-credentials'
+    name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: 'gcloud'
+    args:
+      - 'container'
+      - 'clusters'
+      - 'get-credentials'
+      - '${_CLUSTER}'
+      - '--region=${_REGION}'
+      - '--project=${PROJECT_ID}'
+
+# Deploy with Helm
+  - id: 'helm-deploy'
+    name: 'gcr.io/hh-product/helm:3.15.4'
+    dir: 'infrastructure/k8s/charts/vision-service'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        IMAGE_TAG=$(cat /workspace/image_tag.txt)
+        echo "Deploying to ${_ENVIRONMENT} with image tag: $${IMAGE_TAG}"
+        
+        # Check for stuck releases and attempt recovery
+        RELEASE_STATUS=$(helm status vision-service -n "${_ENVIRONMENT}" 2>/dev/null | grep "STATUS:" | awk '{print $2}' || echo "not-found")
+        echo "Current release status: $${RELEASE_STATUS}"
+        
+        # 1. Detect if the release is stuck (pending/failed)
+        if [[ "$${RELEASE_STATUS}" == "pending-"* ]] || [[ "$${RELEASE_STATUS}" == "failed" ]]; then
+          echo "Found release in unstable '$${RELEASE_STATUS}' state."
+          
+          # 2. Attempt a standard rollback first
+          LAST_REVISION=$(helm history vision-service -n "${_ENVIRONMENT}" 2>/dev/null | grep -E "deployed|superseded" | tail -1 | awk '{print $1}' || echo "")
+          
+          ROLLBACK_SUCCESS=false
+          if [[ -n "$${LAST_REVISION}" ]]; then
+            echo "Attempting rollback to revision $${LAST_REVISION}..."
+            if helm rollback vision-service "$${LAST_REVISION}" -n "${_ENVIRONMENT}" --wait --timeout=2m; then
+              echo "Rollback successful."
+              ROLLBACK_SUCCESS=true
+            else
+              echo "Rollback failed."
+            fi
+          fi
+
+          # 3. THE FIX: If rollback failed (or no history exists), UNINSTALL to clear the lock
+          if [[ "$${ROLLBACK_SUCCESS}" == "false" ]]; then
+            echo "Recovery failed. Uninstalling release to clear lock (Nuclear Option)..."
+            helm uninstall vision-service -n "${_ENVIRONMENT}" --no-hooks --wait || true
+            sleep 10 # Give K8s a moment to clean up resources
+          fi
+        fi
+        
+        # 4. Deploy without --atomic so we can debug failures
+        echo "Starting deployment..."
+        helm upgrade --install vision-service . \
+          --namespace="${_ENVIRONMENT}" \
+          --create-namespace \
+          --values=values.yaml \
+          --values="${_VALUES_FILE}" \
+          --set=image.repository="${_AR_REPO}/vision-service" \
+          --set=image.tag="$${IMAGE_TAG}" \
+          --wait=false \
+          --atomic=false        
+        echo "Deployment Successful"
+
+  # Verify deployment
+  - id: 'verify-deployment'
+    name: 'gcr.io/cloud-builders/kubectl'
+    env:
+      - 'CLOUDSDK_COMPUTE_REGION=${_REGION}'
+      - 'CLOUDSDK_CONTAINER_CLUSTER=${_CLUSTER}'
+    args:
+      - 'rollout'
+      - 'status'
+      - '-w'
+      - 'deployment/vision-service'
+      - '--namespace=${_ENVIRONMENT}'
+      - '--timeout=1800s'
+    waitFor: ['helm-deploy']
+    
+  # Push to preview branch if deploying from _gold or live branch
+  - name: gcr.io/cloud-builders/git
+    waitFor: ['verify-deployment','secret-github-token']
+    id: Push_to_preview_branch 
+    entrypoint: /bin/bash
+    args:
+    - '-c'
+    - |
+      if [[ $BRANCH_NAME == *"_gold"* ]] || [[ $BRANCH_NAME == *"live"* ]]; then \
+      set -x && \
+      # Configure Git to create commits with Cloud Build's service account
+      git config user.email $(gcloud auth list --filter=status:ACTIVE --format='value(account)')
+      # Switch to the preview branch
+      git reset $COMMIT_SHA --hard
+      git fetch --unshallow --all 
+      git checkout `basename $(pwd)`_gold || git checkout live
+      git pull
+      git branch -D preview
+      git checkout -b preview 
+      git tag -a $BUILD_ID -m "prod build - $BUILD_ID from commit $COMMIT_SHA  $(git log --format=%B -n 1 $COMMIT_SHA)"
+      git remote add origin https://github.com/haulerhero/$REPO_NAME.git
+      git push -u origin preview --force --tags ; fi
+
+  - name: gcr.io/cloud-builders/git
+    waitFor: ['verify-deployment','secret-github-token','Push_to_preview_branch']
+    id: merge_to_rc_branch
+    entrypoint: /bin/bash
+    args:
+    - '-c'
+    - |
+      if [[ $BRANCH_NAME == *"_gold"* ]] || [[ $BRANCH_NAME == *"live"* ]]; then \
+      set -x && \
+      # Configure Git to create commits with Cloud Build's service account
+      git config user.email $(gcloud auth list --filter=status:ACTIVE --format='value(account)')
+      # Switch to the rc branch
+      git reset $COMMIT_SHA --hard
+      git fetch --unshallow --all 
+      git checkout release_candidate
+      git pull
+      git remote add origin https://github.com/haulerhero/$REPO_NAME.git || echo "origin already added"
+      __SLACKWEBHOOK=`gcloud secrets versions access latest --secret=slack-webhook-rc-auto-merge --format='get(payload.data)' | tr '_-' '/+' | base64 -d`
+      __ERRORMSGJSONMERGE='{"text":"prod build - $BUILD_ID from commit $COMMIT_SHA  failed to merge live branch into release_candidate"}'
+      git merge -q  origin/live || curl -X POST -H 'Content-type: application/json' --data "${__ERRORMSGJSONMERGE}"  "${__SLACKWEBHOOK}"
+      __ERRORMSGJSONPUSH='{"text":"prod build - $BUILD_ID from commit $COMMIT_SHA  failed to push release_candidate to github after live branch merge"}'
+      git push -u origin release_candidate || curl -X POST -H 'Content-type: application/json' --data "${__ERRORMSGJSONPUSH}"  "${__SLACKWEBHOOK}"
+      fi
+
+images:
+  - '${_AR_REPO}/vision-service:${SHORT_SHA}'
+  - '${_AR_REPO}/vision-service:latest'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: 'E2_HIGHCPU_8'
+
+timeout: '3600s'

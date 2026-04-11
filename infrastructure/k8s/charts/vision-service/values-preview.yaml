@@ -1,0 +1,59 @@
+# Preview environment values
+
+namespace:
+  create: false
+
+
+replicaCount: 1
+
+serviceAccount:
+  create: true
+  name: "workload-sa"
+  gcpServiceAccountEmail: "sa-preview@hh-product.iam.gserviceaccount.com"
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 1
+  targetCPUUtilizationPercentage: 80
+
+config:
+  logLevel: "debug"
+  logFormat: "json"
+
+env:
+  name: "preview"
+  videoBucket: "hh-vision-core-videos-preview"
+  pubsubSubscription: "projects/hh-product/subscriptions/vision-events-preview"
+  topic_wo_status_events: "projects/hh-product/topics/preview-wo-status-events"
+  topic_wo_status_events_dlq: "projects/hh-product/topics/preview-wo-status-events-dlq"
+  subscription_wo_status_events: "projects/hh-product/subscriptions/preview-wo-status-events-sub-vision"
+  subscription_wo_status_events_dlq: "projects/hh-product/subscriptions/preview-wo-status-events-sub-dlq"
+
+secrets:
+  enabled: true
+  gcpProjectId: "hh-product"
+  syncToK8sSecrets: true
+  samsaraApiKey: "preview-samsara-api-key-internal"
+  dbConnectionString: "preview-db-connection-string-vision-core"
+  dbROConnectionString: "preview-db-ro-connection-string-vision-core"
+
+# CronJob for video check
+cronjob:
+  enabled: true
+  schedule: "*/3 * * * *"
+  endpoint: "/video_check"
+
+extraEnv:
+  - name: DEBUG
+    value: "true"
+  - name: OTEL_TRACES_SAMPLER_ARG
+    value: "0.1"

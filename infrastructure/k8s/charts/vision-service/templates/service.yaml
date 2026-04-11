@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "vision-service.fullname" . }}
+  labels:
+    {{- include "vision-service.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: {{ .Values.service.targetPort }}
+      protocol: TCP
+      name: {{ .Values.service.name }}
+    {{- if .Values.ports }}
+    {{- range .Values.ports }}
+    {{- if ne .name "http" }}
+    - port: {{ .containerPort }}
+      targetPort: {{ .containerPort }}
+      protocol: {{ .protocol }}
+      name: {{ .name }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+  selector:
+    {{- include "vision-service.selectorLabels" . | nindent 4 }}

@@ -1,0 +1,30 @@
+# Live Environment Configuration
+# Copy this to terraform.tfvars and customize
+
+region          = "us-central1"
+bucket_location = "US"
+
+# VPC Configuration
+create_vpc = true
+
+# If using existing VPC, set create_vpc = false and configure:
+# existing_vpc_name    = "your-existing-vpc"
+# existing_subnet_name = "your-existing-subnet"
+
+# Network CIDRs (only used if create_vpc = true)
+subnet_cidr   = "10.0.0.0/20"
+pods_cidr     = "10.4.0.0/14"
+services_cidr = "10.8.0.0/20"
+master_cidr   = "172.16.0.0/28"
+
+# Master authorized networks (restrict access to GKE API)
+master_authorized_networks = [
+  # {
+  #   cidr_block   = "10.0.0.0/8"
+  #   display_name = "Internal network"
+  # },
+  # {
+  #   cidr_block   = "YOUR_OFFICE_IP/32"
+  #   display_name = "Office IP"
+  # }
+]

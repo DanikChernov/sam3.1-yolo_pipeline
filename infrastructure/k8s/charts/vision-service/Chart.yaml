@@ -1,0 +1,16 @@
+apiVersion: v2
+name: vision-service
+description: Helm chart for Vision Core service
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+
+keywords:
+  - vision
+  - video-processing
+
+maintainers:
+  - name: Vision Core Team
+    email: developers@haulerhero.com
+
+dependencies: []

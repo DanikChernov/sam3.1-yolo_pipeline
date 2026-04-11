@@ -1,0 +1,32 @@
+Vision Service has been deployed!
+
+Environment: {{ .Values.env.name }}
+Namespace:   {{ .Release.Namespace }}
+
+1. Get the application URL:
+{{- if contains "ClusterIP" .Values.service.type }}
+  kubectl port-forward svc/{{ include "vision-service.fullname" . }} 8080:{{ .Values.service.port }} -n {{ .Release.Namespace }}
+  Then visit: http://localhost:8080
+{{- else if contains "LoadBalancer" .Values.service.type }}
+  NOTE: It may take a few minutes for the LoadBalancer IP to be available.
+  kubectl get svc {{ include "vision-service.fullname" . }} -n {{ .Release.Namespace }} -w
+{{- end }}
+
+2. Check deployment status:
+  kubectl rollout status deployment/{{ include "vision-service.fullname" . }} -n {{ .Release.Namespace }}
+
+3. View logs:
+  kubectl logs -l app.kubernetes.io/name={{ include "vision-service.name" . }} -n {{ .Release.Namespace }} -f
+
+4. Resources:
+  - ConfigMap: {{ include "vision-service.configmapName" . }}
+  - Service Account: {{ include "vision-service.serviceAccountName" . }}
+  - GCS Bucket: {{ .Values.env.videoBucket }}
+  - Secret: {{ .Values.secrets.samsaraApiKey }}
+
+{{- if .Values.autoscaling.enabled }}
+
+5. HPA Status:
+  kubectl get hpa {{ include "vision-service.fullname" . }} -n {{ .Release.Namespace }}
+  Min: {{ .Values.autoscaling.minReplicas }} | Max: {{ .Values.autoscaling.maxReplicas }}
+{{- end }}

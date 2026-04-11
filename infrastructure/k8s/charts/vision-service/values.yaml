@@ -1,0 +1,254 @@
+# Default values for vision-service
+# Override per environment using values-{env}.yaml
+
+# Namespace configuration
+namespace:
+  # -- Create the namespace (set false if namespace already exists)
+  create: true
+  # -- Enable Istio sidecar injection
+  istioInjection: "enabled"
+  # -- Additional namespace annotations
+  annotations: {}
+
+# -- Number of replicas (overridden by HPA when enabled)
+replicaCount: 2
+
+image:
+  # -- Container image repository (Artifact Registry)
+  repository: us-central1-docker.pkg.dev/hh-product/vision-core/vision-service
+  # -- Image pull policy
+  pullPolicy: IfNotPresent
+  # -- Image tag (defaults to chart appVersion)
+  tag: ""
+
+# -- Image pull secrets
+imagePullSecrets: []
+
+# -- Override the chart name
+nameOverride: ""
+# -- Override the full name
+fullnameOverride: ""
+
+serviceAccount:
+  # -- Create a service account
+  create: true
+  # -- Service account name
+  name: "workload-sa"
+  # -- GCP service account email for Workload Identity
+  gcpServiceAccountEmail: ""
+  # -- Additional annotations for the service account
+  annotations: {}
+  # -- Automount service account token
+  automountToken: true
+
+podAnnotations:
+  # Istio sidecar injection
+  sidecar.istio.io/inject: "true"
+
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  # -- Service type
+  type: ClusterIP
+  # -- Service port
+  port: 80
+  # -- Container target port
+  targetPort: 8080
+  # -- Named port
+  name: http
+
+# -- Container ports to expose
+ports:
+  - name: http
+    containerPort: 8080
+    protocol: TCP
+  - name: metrics
+    containerPort: 9090
+    protocol: TCP
+
+# -- Liveness probe configuration
+livenessProbe:
+  httpGet:
+    path: /health/live
+    port: http
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# -- Readiness probe configuration
+readinessProbe:
+  httpGet:
+    path: /health/ready
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+# -- Resource requests and limits
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+# Horizontal Pod Autoscaler
+autoscaling:
+  # -- Enable HPA
+  enabled: true
+  # -- Minimum replicas
+  minReplicas: 2
+  # -- Maximum replicas
+  maxReplicas: 10
+  # -- Target CPU utilization percentage
+  targetCPUUtilizationPercentage: 70
+  # -- Target memory utilization percentage
+  targetMemoryUtilizationPercentage: 80
+  # -- Custom metrics (optional)
+  customMetrics: []
+
+# -- Node selector
+nodeSelector: {}
+
+# -- Tolerations
+tolerations: []
+
+# -- Affinity rules
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - vision-service
+          topologyKey: kubernetes.io/hostname
+
+# -- Topology spread constraints
+topologySpreadConstraints: []
+
+# ConfigMap settings
+config:
+  # -- Log level
+  logLevel: "info"
+  # -- Log format (json or text)
+  logFormat: "json"
+  # -- Application port
+  port: "8080"
+  # -- Metrics port
+  metricsPort: "9090"
+  # -- Additional config entries
+  extra: {}
+
+# Environment-specific settings (populated from values-{env}.yaml)
+env:
+  # -- Environment name
+  name: "development"
+  # -- GCS bucket for videos
+  videoBucket: ""
+  # -- Pub/Sub subscription
+  pubsubSubscription: ""
+  topic_wo_status_events: ""
+  topic_wo_status_events_dlq: ""
+  subscription_wo_status_events: ""
+  subscription_wo_status_events_dlq: ""
+  
+# Secret Manager CSI Driver configuration
+secrets:
+  # -- Enable Secret Manager CSI driver integration
+  enabled: true
+  # -- GCP Project ID for secrets
+  gcpProjectId: "hh-product"
+  # -- Sync secrets to K8s secrets (enables use as env vars)
+  syncToK8sSecrets: true
+  # -- Samsara API key secret name in Secret Manager
+  samsaraApiKey: ""
+  # -- DB connection string secret name in Secret Manager
+  dbConnectionString: ""
+  # -- DB connection string secret name in Secret Manager
+  dbROConnectionString: ""
+  # -- Additional secrets to mount
+  # additional:
+  #   - secretName: "my-other-secret"
+  #     fileName: "other-secret"
+  #     envVarName: "OTHER_SECRET"
+  #     version: "latest"
+  additional: []
+
+# -- Extra environment variables
+extraEnv: []
+
+# -- Extra volume mounts
+extraVolumeMounts: []
+
+# -- Extra volumes
+extraVolumes: []
+
+# Ingress configuration (if not using Istio Gateway)
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  tls: []
+
+# Network policy
+networkPolicy:
+  # -- Enable network policy
+  enabled: false
+
+# CronJob configuration for video check
+cronjob:
+  # -- Enable the video check CronJob
+  enabled: true
+  # -- Cron schedule (every 3 minutes)
+  schedule: "*/3 * * * *"
+  # -- Endpoint to call
+  endpoint: "/video_check"
+  # -- Container image for curl
+  image: "gcr.io/cloud-builders/curl:latest"
+  # -- Image pull policy
+  imagePullPolicy: IfNotPresent
+  # -- Concurrency policy (Forbid, Replace, or Allow)
+  concurrencyPolicy: Forbid
+  # -- Number of successful job history to keep
+  successfulJobsHistoryLimit: 3
+  # -- Number of failed job history to keep
+  failedJobsHistoryLimit: 3
+  # -- Starting deadline in seconds
+  startingDeadlineSeconds: 60
+  # -- Backoff limit for failed jobs
+  backoffLimit: 3
+  # -- Restart policy (OnFailure or Never)
+  restartPolicy: OnFailure
+  # -- Connection timeout in seconds
+  connectTimeout: 10
+  # -- Max time for request in seconds
+  maxTime: 30
+  # -- Resource requests and limits for cronjob container
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi

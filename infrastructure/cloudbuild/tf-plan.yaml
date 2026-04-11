@@ -1,0 +1,60 @@
+# tf-plan.yaml - Run OpenTofu plan on pull requests
+# Trigger: PRs targeting main branch with changes in infrastructure/tf/**
+
+steps:
+  # Install OpenTofu
+  - id: 'install-tofu'
+    name: 'gcr.io/cloud-builders/curl'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        curl -fsSL https://get.opentofu.org/install-opentofu.sh -o install-opentofu.sh
+        chmod +x install-opentofu.sh
+        ./install-opentofu.sh --install-method standalone --install-path /workspace/bin
+        /workspace/bin/tofu version
+
+  # Plan non-live environment
+  - id: 'plan-non-live'
+    name: 'gcr.io/cloud-builders/gcloud'
+    entrypoint: 'bash'
+    dir: 'infrastructure/tf/environments/non-live'
+    args:
+      - '-c'
+      - |
+        export PATH="/workspace/bin:$PATH"
+        echo "=== Planning non-live environment ==="
+        tofu init -input=false
+        tofu validate
+        tofu plan -input=false -no-color -out=tfplan 2>&1 | tee plan-output.txt
+        
+        # Save plan summary for PR comment
+        echo "### Non-Live Environment Plan" > /workspace/plan-summary-non-live.md
+        echo '```' >> /workspace/plan-summary-non-live.md
+        tail -50 plan-output.txt >> /workspace/plan-summary-non-live.md
+        echo '```' >> /workspace/plan-summary-non-live.md
+
+  # Plan live environment
+  - id: 'plan-live'
+    name: 'gcr.io/cloud-builders/gcloud'
+    entrypoint: 'bash'
+    dir: 'infrastructure/tf/environments/live'
+    args:
+      - '-c'
+      - |
+        export PATH="/workspace/bin:$PATH"
+        echo "=== Planning live environment ==="
+        tofu init -input=false
+        tofu validate
+        tofu plan -input=false -no-color -out=tfplan 2>&1 | tee plan-output.txt
+        
+        # Save plan summary for PR comment
+        echo "### Live Environment Plan" > /workspace/plan-summary-live.md
+        echo '```' >> /workspace/plan-summary-live.md
+        tail -50 plan-output.txt >> /workspace/plan-summary-live.md
+        echo '```' >> /workspace/plan-summary-live.md
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: '1200s'

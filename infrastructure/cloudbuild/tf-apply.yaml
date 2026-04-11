@@ -1,0 +1,49 @@
+# tf-apply.yaml - Run OpenTofu apply for infrastructure changes
+# Trigger: Push to main branch with changes in infrastructure/tf/**
+#
+# Note: This only manages GCP infrastructure (clusters, IAM, storage, secrets).
+# Kubernetes resources (namespaces, deployments, etc.) are managed by Helm.
+
+steps:
+  # Install OpenTofu
+  - id: 'install-tofu'
+    name: 'gcr.io/cloud-builders/curl'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        curl -fsSL https://get.opentofu.org/install-opentofu.sh -o install-opentofu.sh
+        chmod +x install-opentofu.sh
+        ./install-opentofu.sh --install-method standalone --install-path /workspace/bin
+        /workspace/bin/tofu version
+
+  # Apply non-live environment
+  - id: 'apply-non-live'
+    name: 'gcr.io/cloud-builders/gcloud'
+    entrypoint: 'bash'
+    dir: 'infrastructure/tf/environments/non-live'
+    args:
+      - '-c'
+      - |
+        export PATH="/workspace/bin:$PATH"
+        echo "=== Applying non-live environment ==="
+        tofu init -input=false
+        tofu apply -input=false -auto-approve
+
+  # Apply live environment
+  - id: 'apply-live'
+    name: 'gcr.io/cloud-builders/gcloud'
+    entrypoint: 'bash'
+    dir: 'infrastructure/tf/environments/live'
+    args:
+      - '-c'
+      - |
+        export PATH="/workspace/bin:$PATH"
+        echo "=== Applying live environment ==="
+        tofu init -input=false
+        tofu apply -input=false -auto-approve
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: '1800s'

@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "vision-service.configmapName" . }}
+  labels:
+    {{- include "vision-service.labels" . | nindent 4 }}
+data:
+  # Application configuration
+  LOG_LEVEL: {{ .Values.config.logLevel | quote }}
+  LOG_FORMAT: {{ .Values.config.logFormat | quote }}
+  PORT: {{ .Values.config.port | quote }}
+  METRICS_PORT: {{ .Values.config.metricsPort | quote }}
+  
+  # Environment
+  ENVIRONMENT: {{ .Values.env.name | quote }}
+  
+  # GCS bucket for video storage
+  VIDEO_BUCKET: {{ .Values.env.videoBucket | quote }}
+  
+  # Pub/Sub subscription
+  PUBSUB_SUBSCRIPTION: {{ .Values.env.pubsubSubscription | quote }}
+  TOPIC_WO_STATUS_EVENTS: {{ .Values.env.topic_wo_status_events | quote }}
+  TOPIC_WO_STATUS_EVENTS_DLQ: {{ .Values.env.topic_wo_status_events_dlq | quote }}
+  SUBSCRIPTION_WO_STATUS_EVENTS: {{ .Values.env.subscription_wo_status_events | quote }}
+  SUBSCRIPTION_WO_STATUS_EVENTS_DLQ: {{ .Values.env.subscription_wo_status_events_dlq | quote }}
+
+  # GCP Project
+  GCP_PROJECT: "hh-product"
+
+  {{- range $key, $value := .Values.config.extra }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}

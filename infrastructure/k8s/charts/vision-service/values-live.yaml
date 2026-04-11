@@ -1,0 +1,85 @@
+# Live (Production) environment values
+
+namespace:
+  create: false
+
+
+replicaCount: 1
+
+image:
+  pullPolicy: Always
+
+serviceAccount:
+  create: true
+  name: "workload-sa"
+  gcpServiceAccountEmail: "sa-live@hh-product.iam.gserviceaccount.com"
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 2000m
+    memory: 2Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 1
+  targetCPUUtilizationPercentage: 60
+  targetMemoryUtilizationPercentage: 70
+
+config:
+  logLevel: "info"
+  logFormat: "json"
+
+env:
+  name: "live"
+  videoBucket: "hh-vision-core-videos-live"
+  pubsubSubscription: "projects/hh-product/subscriptions/vision-events-live"
+  topic_wo_status_events: "projects/hh-product/topics/live-wo-status-events"
+  topic_wo_status_events_dlq: "projects/hh-product/topics/live-wo-status-events-dlq"
+  subscription_wo_status_events: "projects/hh-product/subscriptions/live-wo-status-events-sub-vision"
+  subscription_wo_status_events_dlq: "projects/hh-product/subscriptions/live-wo-status-events-sub-dlq"
+
+secrets:
+  enabled: true
+  gcpProjectId: "hh-product"
+  syncToK8sSecrets: true
+  samsaraApiKey: "live-samsara-api-key-internal"
+  dbConnectionString: "live-db-connection-string-vision-core"
+  dbROConnectionString: "live-db-ro-connection-string-vision-core"
+
+# CronJob for video check
+cronjob:
+  enabled: true
+  schedule: "*/3 * * * *"
+  endpoint: "/video_check"
+
+# Production pod distribution
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchExpressions:
+            - key: app.kubernetes.io/name
+              operator: In
+              values:
+                - vision-service
+        topologyKey: kubernetes.io/hostname
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: vision-service
+
+extraEnv:
+  - name: OTEL_TRACES_SAMPLER_ARG
+    value: "1.0"
+
+# Stricter network policy in production
+networkPolicy:
+  enabled: true
