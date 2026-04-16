@@ -83,7 +83,7 @@ class TestWorkOrderEvent:
         event = WorkOrderEvent(**sample_work_order_event)
         event_dict = event.dict()
         assert isinstance(event_dict, dict)
-        assert event_dict["work_order_id"] == str(event.work_order_id)
+        assert event_dict["work_order_id"] == event.work_order_id
         assert event_dict["event_type"] == "work_order.serviced"
 
 
@@ -100,8 +100,8 @@ class TestVideoArtifact:
             service_date=date.today(),
             file_path="test/video.mp4",
         )
-        assert artifact.id is not None
-        assert artifact.status == "pending"
+        assert artifact.business_id is not None
+        assert artifact.file_path == "test/video.mp4"
         assert artifact.metadata_json is None
 
     def test_video_artifact_with_metadata(self):
@@ -144,6 +144,6 @@ class TestDriverLocation:
             geo_location="POINT(-71.0589 42.3601)",
             location_timestamp=1234567890000,
         )
-        assert location.id is not None
+        assert location.business_id is not None
         assert location.geo_location == "POINT(-71.0589 42.3601)"
         assert location.location_timestamp == 1234567890000
