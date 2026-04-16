@@ -26,6 +26,7 @@ from src.trajectory_stop_detection import (
     find_closest_stop_to_work_order,
 )
 from src.retrieval_interface_samsara import request_video
+import src.metrics as metrics
 
 logger = logging.getLogger(__name__)
 
@@ -322,32 +323,37 @@ def callback(message: pubsub_v1.subscriber.message.Message) -> None:
                 message_dict["timestamp"].replace("Z", "+00:00")
             )
         process_message(message_dict)
-        # Acknowledge the message
         message.ack()
+        metrics.pubsub_message("processed")
         logger.info(f"Message {message.message_id} acknowledged.")
 
     except json.JSONDecodeError:
         logger.error(
             f"Failed to decode JSON from message {message.message_id}, contents: {message.data}"
         )
-        message.ack()  # Ack invalid JSON messages to remove them from subscription
+        metrics.pubsub_message("failed")
+        message.ack()
     except ValidationError as e:
         logger.error(
             f"Validation error for message {message.message_id}: {e}, contents: {message.data}"
         )
-        message.ack()  # Ack invalid schema messages to remove them from subscription
+        metrics.pubsub_message("failed")
+        message.ack()
     except ValueError as e:
         logger.error(
             f"Error parsing timestamp for message {message.message_id}: {e}, contents: {message.data}"
         )
-        message.ack()  # Ack invalid timestamp messages to remove them from subscription
+        metrics.pubsub_message("failed")
+        message.ack()
     except PermanentError as e:
         logger.error(
             f"Permanent error for message {message.message_id}: {e}. Acknowledging."
         )
-        message.ack()  # Ack permanent errors to remove from subscription
+        metrics.pubsub_message("failed")
+        message.ack()
     except Exception as e:
         logger.error(f"Unexpected error processing message {message.message_id}: {e}")
+        metrics.pubsub_message("failed")
         message.nack()
 
 

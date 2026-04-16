@@ -1,7 +1,9 @@
 import os
 import logging
+import time
 
 from google.cloud import storage
+import src.metrics as metrics
 import google.api_core.exceptions
 from tenacity import (
     retry,
@@ -47,7 +49,9 @@ def upload_to_gcs(source_file_path: str, destination_blob_name: str) -> bool:
         bucket = storage_client.bucket(GCS_BUCKET_NAME)
         blob = bucket.blob(destination_blob_name)
 
+        _t = time.time()
         blob.upload_from_filename(source_file_path)
+        metrics.latency("gcs_upload", time.time() - _t)
 
         logger.info(
             f"File {source_file_path} uploaded to {GCS_BUCKET_NAME}/{destination_blob_name}."

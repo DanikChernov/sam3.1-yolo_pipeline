@@ -42,8 +42,10 @@ serviceAccount:
   automountToken: true
 
 podAnnotations:
-  # Istio sidecar injection
   sidecar.istio.io/inject: "true"
+  prometheus.io/scrape: "true"
+  prometheus.io/path: "/metrics"
+  prometheus.io/port: "8080"
 
 podLabels: {}
 
@@ -193,6 +195,12 @@ secrets:
   #     envVarName: "OTHER_SECRET"
   #     version: "latest"
   additional: []
+
+# Prometheus ServiceMonitor (requires Prometheus Operator in the cluster)
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  additionalLabels: {}
 
 # -- Extra environment variables
 extraEnv: []

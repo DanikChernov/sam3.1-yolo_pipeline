@@ -12,6 +12,7 @@ from pathlib import Path
 from google.cloud import secretmanager
 
 from src.db import get_business_name
+import src.metrics as metrics
 
 
 # API Configuration
@@ -198,9 +199,11 @@ def _send_retrieval_request(
         Tuple of (retrieval_id, status_code, message).
     """
     try:
+        _t = time.time()
         response = requests.post(
             RETRIEVAL_API_URL, json=payload, headers=headers, timeout=HTTP_TIMEOUT
         )
+        metrics.samsara_request("retrieval", "POST", str(response.status_code), time.time() - _t)
         status_code = response.status_code
 
         if status_code == HTTP_CODE_SUCCESS:
@@ -302,9 +305,11 @@ def request_media_metadata(
         "endTime": format_iso_datetime(end_time + REQUEST_TOLERANCE),
     }
 
+    _t = time.time()
     response = requests.get(
         MEDIA_API_URL, headers=headers, params=params, timeout=HTTP_TIMEOUT
     )
+    metrics.samsara_request("media", "GET", str(response.status_code), time.time() - _t)
     if response.status_code != HTTP_CODE_SUCCESS:
         logger.error(f"Request failed ({response.status_code}): {response.text}")
         return None
@@ -401,8 +406,11 @@ def download_video(url: str) -> Optional[str]:
         tmp_dir = tempfile.mkdtemp()
         tmp_file = os.path.join(tmp_dir, "video.mp4")
 
+        _t = time.time()
         with requests.get(url, stream=True, timeout=HTTP_TIMEOUT) as response:
+            _status = str(response.status_code)
             if response.status_code != HTTP_CODE_SUCCESS:
+                metrics.samsara_request("download", "GET", _status, time.time() - _t)
                 logger.error(
                     f"Download failed ({response.status_code}) for {url}",
                 )
@@ -411,6 +419,7 @@ def download_video(url: str) -> Optional[str]:
                 for chunk in response.iter_content(chunk_size=8192):
                     if chunk:
                         f.write(chunk)
+        metrics.samsara_request("download", "GET", _status, time.time() - _t)
 
         return tmp_file
 

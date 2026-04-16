@@ -1,6 +1,7 @@
 import logging
 import os
 from sqlalchemy import text
+import src.metrics as metrics
 
 from src.db import engine_artifacts, engine_trajectory
 from src.gcs import check_gcs_access
@@ -91,5 +92,12 @@ def perform_health_check() -> dict:
         status_data["status"] = "DOWN"
     else:
         status_data["status"] = "UP"
+
+    metrics.update_health(
+        db=status_data["db_status"] == "connected",
+        db_ro=status_data["db_ro_status"] == "connected",
+        gcs=status_data["gcs_status"] == "connected",
+        pubsub=status_data["pubsub_status"] == "connected",
+    )
 
     return status_data
