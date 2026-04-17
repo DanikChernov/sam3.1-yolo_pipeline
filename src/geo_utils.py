@@ -233,12 +233,10 @@ def visualize_trajectory(
     seen_labels: set[str] = set()
 
     # Assign a distinct color to each stop
-    import matplotlib.cm as cm
-
     stop_color_map: dict[int, Any] = {}  # full-saturation color for trajectory points
     stop_color_map_light: dict[int, Any] = {}  # lightened color for circle markers
     if stop_markers:
-        cmap = cm.get_cmap("tab10")
+        cmap = matplotlib.colormaps["tab10"]
         for i, marker in enumerate(stop_markers):
             sid = marker.get("stop_id", i)
             r, g, b, a = cmap(i % cmap.N)
