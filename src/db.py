@@ -114,9 +114,9 @@ def get_driver_locations(
         )
         logger.info(f"Raw SQL query: {raw_sql}")
 
-        _t = time.time()
+        query_start = time.time()
         rows = query.all()
-        metrics.latency("db_driver_locations", time.time() - _t)
+        metrics.latency("db_driver_locations", time.time() - query_start)
 
         results = []
         for loc, ts in rows:

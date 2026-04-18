@@ -124,7 +124,7 @@ def video_check():
 
         for artifact in pending_artifacts:
             time.sleep(VIDEO_CHECK_PERIOD)
-            _artifact_start = time.time()
+            artifact_processing_start = time.time()
 
             # Check if metadata_json exists and contains required fields
             if not artifact.metadata_json:
@@ -263,7 +263,7 @@ def video_check():
                         )
                     finally:
                         db.close()
-                    metrics.latency("artifact_processing", time.time() - _artifact_start)
+                    metrics.latency("artifact_processing", time.time() - artifact_processing_start)
                     metrics.video_downloaded("success")
                     cnt_downloaded += 1
 
