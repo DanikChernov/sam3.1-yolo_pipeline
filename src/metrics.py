@@ -42,6 +42,12 @@ video_downloads_total = Counter(
     ["status"],  # success, failed
 )
 
+video_batch_requests_total = Counter(
+    "vision_video_batch_requests_total",
+    "Video request outcomes from batch processing",
+    ["outcome"],  # requested, reused, skipped, failed
+)
+
 vision_latency_seconds = Histogram(
     "vision_latency_seconds",
     "Operation latency in seconds",
@@ -65,6 +71,10 @@ def pubsub_message(outcome: str):
 
 def video_downloaded(status: str):
     video_downloads_total.labels(status=status).inc()
+
+
+def video_batch_request(outcome: str):
+    video_batch_requests_total.labels(outcome=outcome).inc()
 
 
 def latency(operation: str, seconds: float):
