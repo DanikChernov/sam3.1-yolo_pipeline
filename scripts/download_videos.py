@@ -272,27 +272,36 @@ def _overlay_timestamp(
         time_text = f"%{{pts\\:localtime\\:{start_epoch}}}"
 
     # ffmpeg drawtext with pts-based timestamp:
-    # - Black shadow text drawn first (offset +2, +2)
+    # - Black shadow text drawn first (offset +3, +3)
     # - White text drawn on top
     # %{pts\:localtime\:EPOCH} renders wall-clock time advancing with video PTS
+    #
+    # fontsize uses the ffmpeg expression `50*w/1280` so the text scales
+    # proportionally with the actual video width — 50px at 1280, 75px at 1920,
+    # 25px at 640, etc.  `w` and `tw` are resolved by ffmpeg at encode time so
+    # no pre-read of video dimensions is needed.
+    font_size_expr = "50*w/1280"
+
     draw_time_shadow = (
         f"drawtext=text='{time_text}':"
-        f"fontsize=50:fontcolor=black:x=53:y=53:"
+        f"fontsize={font_size_expr}:fontcolor=black:x=53:y=53:"
         f"font=monospace"
     )
     draw_time_white = (
         f"drawtext=text='{time_text}':"
-        f"fontsize=50:fontcolor=white:x=50:y=50:"
+        f"fontsize={font_size_expr}:fontcolor=white:x=50:y=50:"
         f"font=monospace"
     )
+    # x=w-tw-50 right-aligns the logo with 50px padding regardless of resolution.
+    # Shadow is shifted +3px right (w-tw-47) to match the timestamp shadow offset.
     draw_logo_shadow = (
         f"drawtext=text='Hauler Hero':"
-        f"fontsize=50:fontcolor=black:x=1553:y=53:"
+        f"fontsize={font_size_expr}:fontcolor=black:x=w-tw-47:y=53:"
         f"font=monospace"
     )
     draw_logo_white = (
         f"drawtext=text='Hauler Hero':"
-        f"fontsize=50:fontcolor=white:x=1550:y=50:"
+        f"fontsize={font_size_expr}:fontcolor=white:x=w-tw-50:y=50:"
         f"font=monospace"
     )
     vf = f"{draw_time_shadow},{draw_time_white},{draw_logo_shadow},{draw_logo_white}"
