@@ -63,11 +63,6 @@ def _make_closest_stop():
     }
 
 
-# ---------------------------------------------------------------------------
-# TestProcessMessage
-# ---------------------------------------------------------------------------
-
-
 class TestProcessMessage:
     """Tests for process_message function."""
 
@@ -603,11 +598,6 @@ class TestProcessMessage:
         assert mock_request_video.call_count == 2
 
 
-# ---------------------------------------------------------------------------
-# TestCallback
-# ---------------------------------------------------------------------------
-
-
 class TestCallback:
     """Tests for callback function."""
 
@@ -687,11 +677,6 @@ class TestCallback:
         msg.nack.assert_called_once()
 
 
-# ---------------------------------------------------------------------------
-# TestStartSubscriber
-# ---------------------------------------------------------------------------
-
-
 class TestStartSubscriber:
     """Tests for start_subscriber function."""
 
@@ -762,11 +747,6 @@ class TestStartSubscriber:
         mock_future.cancel.assert_called_once()
 
 
-# ---------------------------------------------------------------------------
-# TestShutdownSubscriber
-# ---------------------------------------------------------------------------
-
-
 class TestShutdownSubscriber:
     """Tests for shutdown_subscriber function."""
 
@@ -781,11 +761,6 @@ class TestShutdownSubscriber:
         """Test that no error is raised when the subscriber future is None."""
         with patch("src.pubsub.subscriber_future", None):
             shutdown_subscriber()
-
-
-# ---------------------------------------------------------------------------
-# TestCheckPubsubAccess
-# ---------------------------------------------------------------------------
 
 
 class TestCheckPubsubAccess:
