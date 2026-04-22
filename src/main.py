@@ -6,6 +6,8 @@ import sys
 from datetime import datetime, timezone
 import time
 from flask import Flask, jsonify
+from prometheus_client import start_http_server
+import src.metrics as metrics
 
 # logging
 import google.cloud.logging
@@ -122,6 +124,7 @@ def video_check():
 
         for artifact in pending_artifacts:
             time.sleep(VIDEO_CHECK_PERIOD)
+            artifact_processing_start = time.time()
 
             # Check if metadata_json exists and contains required fields
             if not artifact.metadata_json:
@@ -203,6 +206,7 @@ def video_check():
                     logger.error(
                         f"Failed to upload video to GCS for {artifact.id}: {exc}"
                     )
+                    metrics.video_downloaded("failed")
                     cnt_failed += 1
                     continue
                 finally:
@@ -218,6 +222,7 @@ def video_check():
                             logger.error(
                                 f"Failed to upload video to GCS for {artifact.id}"
                             )
+                            metrics.video_downloaded("failed")
                             cnt_failed += 1
                             continue
 
@@ -258,6 +263,8 @@ def video_check():
                         )
                     finally:
                         db.close()
+                    metrics.latency("artifact_processing", time.time() - artifact_processing_start)
+                    metrics.video_downloaded("success")
                     cnt_downloaded += 1
 
             except Exception as e:
@@ -315,6 +322,11 @@ if __name__ == "__main__":
     # Register signal handlers
     signal.signal(signal.SIGINT, shutdown_handler)
     signal.signal(signal.SIGTERM, shutdown_handler)
+
+    # Start Prometheus metrics server on dedicated port
+    metrics_port = int(os.getenv("METRICS_PORT", "9090"))
+    start_http_server(metrics_port)
+    logger.info(f"Prometheus metrics server started on port {metrics_port}")
 
     # Start subscriber in a separate thread
     subscriber_thread = threading.Thread(target=start_subscriber, daemon=True)

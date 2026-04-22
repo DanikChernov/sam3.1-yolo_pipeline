@@ -1,5 +1,6 @@
 import os
 import logging
+import time
 from typing import List, Dict, Any
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -18,6 +19,7 @@ from tenacity import (
 )
 
 from src.data_models import VideoArtifact, DriverLocation
+import src.metrics as metrics
 
 logger = logging.getLogger(__name__)
 
@@ -112,8 +114,12 @@ def get_driver_locations(
         )
         logger.info(f"Raw SQL query: {raw_sql}")
 
+        query_start = time.time()
+        rows = query.all()
+        metrics.latency("db_driver_locations", time.time() - query_start)
+
         results = []
-        for loc, ts in query.all():
+        for loc, ts in rows:
             # expecting geo_location to be a string in PostGIS EWKT format, location_timestamp to be a unix timestamp in milliseconds
             results.append({"geo_location": loc, "location_timestamp": ts})
         return results

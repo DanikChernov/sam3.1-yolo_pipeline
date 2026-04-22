@@ -66,6 +66,8 @@ from src.retrieval_interface_samsara import (
 
 import requests
 
+import src.metrics as metrics
+
 # --- Configuration ---
 load_dotenv()
 GEOFENCE_RADIUS_METERS = 100  # generous circular geofence around WO
@@ -1486,12 +1488,16 @@ def main():
                     for r in results:
                         if r["status"] in ("requested", "dry_run"):
                             cnt_requested += 1
+                            metrics.video_batch_request("requested")
                         elif r["status"] == "reused":
                             cnt_reused += 1
+                            metrics.video_batch_request("reused")
                         elif r["status"] in ("skipped", "already_exists"):
                             cnt_skipped += 1
+                            metrics.video_batch_request("skipped")
                         elif r["status"] == "failed":
                             cnt_failed += 1
+                            metrics.video_batch_request("failed")
                 except Exception as e:
                     logger.error(
                         f"Error processing WO {wo_data.get('work_order_id')} for vehicle {vid}: {e}",
