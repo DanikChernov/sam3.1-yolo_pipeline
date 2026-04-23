@@ -9,6 +9,15 @@ from datetime import datetime, date, timezone, timedelta
 from unittest.mock import MagicMock, Mock
 from typing import Dict, Any
 
+
+def pytest_configure(config):
+    """
+    Runs before any test module is imported.
+    Sets LOCAL_RUNTIME so that src/main.py skips Google Cloud Logging
+    initialization at module level (which requires GCP credentials).
+    """
+    os.environ.setdefault("LOCAL_RUNTIME", "true")
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker

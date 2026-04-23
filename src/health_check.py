@@ -32,7 +32,7 @@ def validate_environment_variables() -> tuple[bool, list[str]]:
     for var in REQUIRED_ENV_VARS:
         if not os.getenv(var):
             missing_vars.append(var)
-    return missing_vars
+    return len(missing_vars) == 0, missing_vars
 
 
 def perform_health_check() -> dict:
@@ -76,7 +76,7 @@ def perform_health_check() -> dict:
     )
 
     # Check if all environment variables are defined
-    missing_vars = validate_environment_variables()
+    _, missing_vars = validate_environment_variables()
     if len(missing_vars) > 0:
         status_data["env_vars_status"] = f"missing: {', '.join(missing_vars)}"
     else:

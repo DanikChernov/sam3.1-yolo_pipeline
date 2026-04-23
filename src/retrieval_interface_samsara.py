@@ -343,7 +343,8 @@ def find_matching_video(
             video_end = parse_iso_datetime(cur_media_item["endTime"])
         except (KeyError, ValueError) as e:
             logger.error(
-                f"Error parsing video start or end time for media #{idx}: {repr(video_start)} - {repr(video_end)}: {e}"
+                f"Error parsing video start or end time for media #{idx}: "
+                f"{repr(cur_media_item.get('startTime'))} - {repr(cur_media_item.get('endTime'))}: {e}"
             )
             continue
 

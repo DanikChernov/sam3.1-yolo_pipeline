@@ -30,6 +30,7 @@ DB_RO_CONNECTION_STRING = os.getenv("DB_RO_CONNECTION_STRING")
 # --- Database Setup ---
 
 # RW Connection
+engine_artifacts = None
 SessionArtifacts = None
 
 if DB_CONNECTION_STRING:
@@ -43,6 +44,7 @@ if DB_CONNECTION_STRING:
         logger.error(f"Failed to create database engine_artifacts (RW): {e}")
 
 # RO Connection
+engine_trajectory = None
 SessionTrajectory = None
 
 if DB_RO_CONNECTION_STRING:
