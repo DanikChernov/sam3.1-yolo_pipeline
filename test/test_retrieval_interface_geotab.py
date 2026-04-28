@@ -9,8 +9,8 @@ from unittest.mock import patch, MagicMock, call
 import requests
 import pytest
 
-import src.retrieval_interface_geotab as geotab_module
-from src.retrieval_interface_geotab import (
+import src.providers.geotab as geotab_module
+from src.providers.geotab import (
     _authenticate,
     _get_cached_session,
     _geotab_rpc,
@@ -84,7 +84,7 @@ def mock_geotab_env(monkeypatch):
 def patched_session():
     """Patch _get_cached_session so tests don't need to hit Secret Manager."""
     with patch(
-        "src.retrieval_interface_geotab._get_cached_session",
+        "src.providers.geotab._get_cached_session",
         return_value=(TEST_CREDENTIALS, TEST_SERVER),
     ) as mock:
         yield mock
@@ -195,14 +195,14 @@ class TestDatetimeToIsoUtc:
 class TestGeotabRpc:
     """Tests for _geotab_rpc function."""
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_success_returns_result(self, mock_post):
         """Test returning the result field from a successful JSON-RPC response."""
         mock_post.return_value = _make_rpc_response(result={"id": "abc"})
         result = _geotab_rpc(TEST_SERVER, "Get", {"typeName": "Device"})
         assert result == {"id": "abc"}
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_injects_credentials_into_params(self, mock_post):
         """Test injecting credentials into the params dict before sending the request."""
         mock_post.return_value = _make_rpc_response(result="ok")
@@ -211,7 +211,7 @@ class TestGeotabRpc:
         sent_params = kwargs["json"]["params"]
         assert sent_params["credentials"] == TEST_CREDENTIALS
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_rpc_error_raises_value_error(self, mock_post):
         """Test raising ValueError when the JSON-RPC response contains an error field."""
         mock_post.return_value = _make_rpc_response(
@@ -220,7 +220,7 @@ class TestGeotabRpc:
         with pytest.raises(ValueError, match="InvalidUserException"):
             _geotab_rpc(TEST_SERVER, "Get", {"typeName": "Device"})
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_http_error_propagates(self, mock_post):
         """Test raising HTTPError when the HTTP response has a non-2xx status."""
         bad_resp = MagicMock()
@@ -237,7 +237,7 @@ class TestGeotabRpc:
 class TestAuthenticate:
     """Tests for _authenticate function."""
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_no_redirect(self, mock_post):
         """Test authentication succeeds without server redirect."""
         mock_post.return_value = _make_rpc_response(result={
@@ -249,7 +249,7 @@ class TestAuthenticate:
         assert server == DEFAULT_GEOTAB_SERVER
         assert mock_post.call_count == 1
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_redirect_to_different_server(self, mock_post):
         """Test authentication re-authenticates against redirected server."""
         first_response = _make_rpc_response(result={
@@ -267,7 +267,7 @@ class TestAuthenticate:
         assert credentials["sessionId"] == "session-abc-123"
         assert mock_post.call_count == 2
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_missing_session_id_raises(self, mock_post):
         """Test raising ValueError when the authentication response contains no sessionId."""
         mock_post.return_value = _make_rpc_response(result={
@@ -285,20 +285,20 @@ class TestAuthenticate:
 class TestResolveBusinessName:
     """Tests for _resolve_business_name function."""
 
-    @patch("src.retrieval_interface_geotab.get_business_name", return_value="acme-corp")
+    @patch("src.providers.geotab.get_business_name", return_value="acme-corp")
     def test_returns_name_when_found(self, mock_db):
         """Test returning the business name successfully when the database lookup succeeds."""
         result = _resolve_business_name(BUSINESS_ID)
         assert result == "acme-corp"
         mock_db.assert_called_once_with(BUSINESS_ID)
 
-    @patch("src.retrieval_interface_geotab.get_business_name", return_value=None)
+    @patch("src.providers.geotab.get_business_name", return_value=None)
     def test_raises_when_name_is_none(self, mock_db):
         """Test raising ValueError when the database returns None for the business name."""
         with pytest.raises(ValueError, match="Could not resolve business_name"):
             _resolve_business_name(BUSINESS_ID)
 
-    @patch("src.retrieval_interface_geotab.get_business_name", return_value="")
+    @patch("src.providers.geotab.get_business_name", return_value="")
     def test_raises_when_name_is_empty_string(self, mock_db):
         """Test raising ValueError when the database returns an empty string for the business name."""
         with pytest.raises(ValueError, match="Could not resolve business_name"):
@@ -312,7 +312,7 @@ class TestResolveBusinessName:
 class TestGetApiToken:
     """Tests for get_api_token function."""
 
-    @patch("src.retrieval_interface_geotab.secretmanager.SecretManagerServiceClient")
+    @patch("src.providers.geotab.secretmanager.SecretManagerServiceClient")
     def test_returns_decoded_secret_payload(self, mock_client_cls):
         """Test returning the decoded secret payload from Secret Manager successfully."""
         mock_client = MagicMock()
@@ -327,7 +327,7 @@ class TestGetApiToken:
         expected_name = f"{SECRET_NAME_PREFIX}acme-corp/versions/latest"
         mock_client.access_secret_version.assert_called_once_with(name=expected_name)
 
-    @patch("src.retrieval_interface_geotab.secretmanager.SecretManagerServiceClient")
+    @patch("src.providers.geotab.secretmanager.SecretManagerServiceClient")
     def test_raises_and_logs_on_secret_manager_error(self, mock_client_cls):
         """Test raising the original exception when Secret Manager access fails."""
         mock_client = MagicMock()
@@ -345,9 +345,9 @@ class TestGetApiToken:
 class TestGetCachedSession:
     """Tests for _get_cached_session function."""
 
-    @patch("src.retrieval_interface_geotab._authenticate", return_value=(TEST_CREDENTIALS, TEST_SERVER))
-    @patch("src.retrieval_interface_geotab.get_api_token", return_value=TEST_SECRET_JSON)
-    @patch("src.retrieval_interface_geotab._resolve_business_name", return_value="acme")
+    @patch("src.providers.geotab._authenticate", return_value=(TEST_CREDENTIALS, TEST_SERVER))
+    @patch("src.providers.geotab.get_api_token", return_value=TEST_SECRET_JSON)
+    @patch("src.providers.geotab._resolve_business_name", return_value="acme")
     def test_authenticates_on_first_call(self, mock_name, mock_token, mock_auth):
         """Test performing a full authentication on the first call for a business."""
         credentials, server = _get_cached_session(BUSINESS_ID)
@@ -355,18 +355,18 @@ class TestGetCachedSession:
         assert server == TEST_SERVER
         mock_auth.assert_called_once()
 
-    @patch("src.retrieval_interface_geotab._authenticate", return_value=(TEST_CREDENTIALS, TEST_SERVER))
-    @patch("src.retrieval_interface_geotab.get_api_token", return_value=TEST_SECRET_JSON)
-    @patch("src.retrieval_interface_geotab._resolve_business_name", return_value="acme")
+    @patch("src.providers.geotab._authenticate", return_value=(TEST_CREDENTIALS, TEST_SERVER))
+    @patch("src.providers.geotab.get_api_token", return_value=TEST_SECRET_JSON)
+    @patch("src.providers.geotab._resolve_business_name", return_value="acme")
     def test_returns_cached_session_on_second_call(self, mock_name, mock_token, mock_auth):
         """Test returning the cached session without re-authenticating on subsequent calls."""
         _get_cached_session(BUSINESS_ID)
         _get_cached_session(BUSINESS_ID)
         mock_auth.assert_called_once()
 
-    @patch("src.retrieval_interface_geotab._authenticate", return_value=(TEST_CREDENTIALS, TEST_SERVER))
-    @patch("src.retrieval_interface_geotab.get_api_token", return_value=TEST_SECRET_JSON)
-    @patch("src.retrieval_interface_geotab._resolve_business_name", return_value="acme")
+    @patch("src.providers.geotab._authenticate", return_value=(TEST_CREDENTIALS, TEST_SERVER))
+    @patch("src.providers.geotab.get_api_token", return_value=TEST_SECRET_JSON)
+    @patch("src.providers.geotab._resolve_business_name", return_value="acme")
     def test_reauthenticates_when_cache_expired(self, mock_name, mock_token, mock_auth):
         """Test re-authenticating when the cached session has passed its expiry time."""
         bid_str = str(BUSINESS_ID)
@@ -387,7 +387,7 @@ class TestRetryWithReauth:
     """Tests for _retry_with_reauth function."""
 
     @patch(
-        "src.retrieval_interface_geotab._get_cached_session",
+        "src.providers.geotab._get_cached_session",
         return_value=(TEST_CREDENTIALS, TEST_SERVER),
     )
     def test_clears_cache_and_reauths_on_invalid_user(self, mock_session):
@@ -399,7 +399,7 @@ class TestRetryWithReauth:
         assert str(BUSINESS_ID) not in _SESSION_CACHE
 
     @patch(
-        "src.retrieval_interface_geotab._get_cached_session",
+        "src.providers.geotab._get_cached_session",
         return_value=(TEST_CREDENTIALS, TEST_SERVER),
     )
     def test_clears_cache_on_not_authenticated(self, mock_session):
@@ -422,7 +422,7 @@ class TestRetryWithReauth:
 class TestGetFleetVehicles:
     """Tests for get_fleet_vehicles function."""
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_device_list(self, mock_post, patched_session):
         """Test returning a list of device dicts from MyGeotab successfully."""
         devices = [{"id": "b1", "name": "Truck 1"}, {"id": "b2", "name": "Truck 2"}]
@@ -431,7 +431,7 @@ class TestGetFleetVehicles:
         assert len(result) == 2
         assert result[0]["name"] == "Truck 1"
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_empty_list_on_api_error(self, mock_post, patched_session):
         """Test returning an empty list when the API responds with a JSON-RPC error."""
         mock_post.return_value = _make_rpc_response(
@@ -440,14 +440,14 @@ class TestGetFleetVehicles:
         result = get_fleet_vehicles(BUSINESS_ID)
         assert result == []
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_empty_list_on_request_exception(self, mock_post, patched_session):
         """Test returning an empty list when a network exception occurs."""
         mock_post.side_effect = requests.exceptions.ConnectionError("timeout")
         result = get_fleet_vehicles(BUSINESS_ID)
         assert result == []
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_empty_list_when_api_returns_none(self, mock_post, patched_session):
         """Test returning an empty list when the API result is None."""
         mock_post.return_value = _make_rpc_response(result=None)
@@ -462,7 +462,7 @@ class TestGetFleetVehicles:
 class TestRequestMediaMetadata:
     """Tests for request_media_metadata function."""
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_media_file_list(self, mock_post, patched_session):
         """Test returning a list of MediaFile dicts for a device in the time window."""
         media_files = [
@@ -484,7 +484,7 @@ class TestRequestMediaMetadata:
         assert len(result) == 1
         assert result[0]["id"] == "mf-001"
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_when_no_records(self, mock_post, patched_session):
         """Test returning None when the API finds no MediaFile records for the device."""
         mock_post.return_value = _make_rpc_response(result=None)
@@ -495,7 +495,7 @@ class TestRequestMediaMetadata:
 
         assert result is None
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_on_request_exception(self, mock_post, patched_session):
         """Test returning None when a network exception occurs during the API call."""
         mock_post.side_effect = requests.exceptions.ConnectionError("timeout")
@@ -506,8 +506,8 @@ class TestRequestMediaMetadata:
 
         assert result is None
 
-    @patch("src.retrieval_interface_geotab._get_cached_session")
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab._get_cached_session")
+    @patch("src.providers.geotab.requests.post")
     def test_retries_on_auth_error_and_succeeds(self, mock_post, mock_session):
         """Test retrying media metadata request successfully after NotAuthenticatedException."""
         media_files = [{"id": "mf-001", "mediaType": "Video", "status": "Ready", "dateTime": "2024-01-01T12:00:00Z"}]
@@ -529,8 +529,8 @@ class TestRequestMediaMetadata:
         assert result is not None
         assert result[0]["id"] == "mf-001"
 
-    @patch("src.retrieval_interface_geotab._get_cached_session")
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab._get_cached_session")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_when_retry_after_reauth_also_fails(self, mock_post, mock_session):
         """Test returning None when RPC call fails again after successful re-authentication."""
         auth_error_resp = _make_rpc_response(
@@ -551,8 +551,8 @@ class TestRequestMediaMetadata:
 
         assert result is None
 
-    @patch("src.retrieval_interface_geotab._get_cached_session")
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab._get_cached_session")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_when_non_auth_value_error(self, mock_post, mock_session):
         """Test returning None without retry when catching a non-auth-related ValueError."""
         non_auth_error_resp = _make_rpc_response(
@@ -713,7 +713,7 @@ class TestDownloadVideo:
         """Test returning None when the download descriptor has no business_id field."""
         assert download_video({"id": "mf-001"}) is None
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_successful_download_returns_file_path(self, mock_post, patched_session, tmp_path):
         """Test returning the local file path after successfully streaming video chunks."""
         mock_response = MagicMock()
@@ -723,13 +723,13 @@ class TestDownloadVideo:
         mock_response.iter_content.return_value = [b"chunk1", b"chunk2"]
         mock_post.return_value = mock_response
 
-        with patch("src.retrieval_interface_geotab.tempfile.mkdtemp", return_value=str(tmp_path)):
+        with patch("src.providers.geotab.tempfile.mkdtemp", return_value=str(tmp_path)):
             result = download_video(self._make_descriptor())
 
         assert result is not None
         assert result.endswith("video.mp4")
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_on_non_200_status(self, mock_post, patched_session):
         """Test returning None when the DownloadMediaFile API responds with a non-200 status."""
         mock_response = MagicMock()
@@ -741,7 +741,7 @@ class TestDownloadVideo:
         result = download_video(self._make_descriptor())
         assert result is None
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_on_request_exception(self, mock_post, patched_session):
         """Test returning None when a network exception occurs during video download."""
         mock_post.side_effect = requests.exceptions.ConnectionError("network failure")
@@ -751,7 +751,7 @@ class TestDownloadVideo:
     def test_returns_none_when_session_resolution_fails(self):
         """Test returning None when session credential resolution raises an exception."""
         with patch(
-            "src.retrieval_interface_geotab._get_cached_session",
+            "src.providers.geotab._get_cached_session",
             side_effect=Exception("Secret Manager unreachable"),
         ):
             result = download_video(self._make_descriptor())
@@ -765,7 +765,7 @@ class TestDownloadVideo:
 class TestRequestVideo:
     """Tests for request_video function."""
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_success_returns_retrieval_id(self, mock_post, patched_session, mock_geotab_env):
         """Test returning retrieval_id and Requested status on a successful Add[MediaFile] call."""
         mock_post.return_value = _make_rpc_response(result="new-media-file-id-001")
@@ -780,7 +780,7 @@ class TestRequestVideo:
         assert status_code == 200
         assert message == "Requested"
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_solution_id_injected_into_entity(self, mock_post, patched_session, mock_geotab_env):
         """Test injecting an explicitly passed solution_id into the MediaFile entity."""
         mock_post.return_value = _make_rpc_response(result="mf-id")
@@ -795,7 +795,7 @@ class TestRequestVideo:
         entity = kwargs["json"]["params"]["entity"]
         assert entity["solutionId"] == "explicit-sol-id"
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_solution_id_from_env_when_not_passed(self, mock_post, patched_session, mock_geotab_env):
         """Test falling back to the GEOTAB_SOLUTION_ID env var when solution_id is not passed."""
         mock_post.return_value = _make_rpc_response(result="mf-id")
@@ -809,7 +809,7 @@ class TestRequestVideo:
         entity = kwargs["json"]["params"]["entity"]
         assert entity["solutionId"] == "sol-guid-0001"
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_no_solution_id_omits_field(self, mock_post, patched_session, monkeypatch):
         """Test omitting solutionId from the entity when neither param nor env var is set."""
         monkeypatch.setattr(geotab_module, "DEFAULT_SOLUTION_ID", None)
@@ -824,7 +824,7 @@ class TestRequestVideo:
         entity = kwargs["json"]["params"]["entity"]
         assert "solutionId" not in entity
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_api_error_returns_none_retrieval_id(self, mock_post, patched_session):
         """Test returning None retrieval_id and error message when the API raises a ValueError."""
         mock_post.return_value = _make_rpc_response(
@@ -841,7 +841,7 @@ class TestRequestVideo:
         assert status_code == 0
         assert "Quota exceeded" in message
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_request_exception_returns_none(self, mock_post, patched_session):
         """Test returning None retrieval_id when a network exception occurs."""
         mock_post.side_effect = requests.exceptions.ConnectionError("network down")
@@ -870,7 +870,7 @@ class TestRequestVideo:
         assert message == "dry-run"
         patched_session.assert_not_called()
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_entity_has_correct_fields(self, mock_post, patched_session, monkeypatch):
         """Test sending all required entity fields in the Add[MediaFile] RPC request."""
         monkeypatch.setattr(geotab_module, "DEFAULT_SOLUTION_ID", None)
@@ -897,7 +897,7 @@ class TestRequestVideo:
 class TestGetRetrievalMedia:
     """Tests for get_retrieval_media function."""
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_list_with_descriptor_when_ready(self, mock_post, patched_session):
         """Test returning a list with the MediaFile and an attached download descriptor when status is Ready."""
         media_file = {
@@ -917,34 +917,34 @@ class TestGetRetrievalMedia:
         assert descriptor["id"] == "mf-001"
         assert descriptor["business_id"] == str(BUSINESS_ID)
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_when_status_is_processing(self, mock_post, patched_session):
         """Test returning None when the MediaFile status is Processing."""
         media_file = {"id": "mf-001", "status": "Processing"}
         mock_post.return_value = _make_rpc_response(result=[media_file])
         assert get_retrieval_media("mf-001", BUSINESS_ID) is None
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_when_status_is_requested(self, mock_post, patched_session):
         """Test returning None when the MediaFile status is Requested."""
         media_file = {"id": "mf-001", "status": "Requested"}
         mock_post.return_value = _make_rpc_response(result=[media_file])
         assert get_retrieval_media("mf-001", BUSINESS_ID) is None
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_when_status_is_failed(self, mock_post, patched_session):
         """Test returning None when the MediaFile status is Failed."""
         media_file = {"id": "mf-001", "status": "Failed"}
         mock_post.return_value = _make_rpc_response(result=[media_file])
         assert get_retrieval_media("mf-001", BUSINESS_ID) is None
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_when_no_result(self, mock_post, patched_session):
         """Test returning None when the API returns no MediaFile record for the given id."""
         mock_post.return_value = _make_rpc_response(result=None)
         assert get_retrieval_media("mf-001", BUSINESS_ID) is None
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_returns_none_on_api_error(self, mock_post, patched_session):
         """Test returning None when the Get[MediaFile] call raises an API error."""
         mock_post.return_value = _make_rpc_response(
@@ -952,7 +952,7 @@ class TestGetRetrievalMedia:
         )
         assert get_retrieval_media("mf-001", BUSINESS_ID) is None
 
-    @patch("src.retrieval_interface_geotab.requests.post")
+    @patch("src.providers.geotab.requests.post")
     def test_handles_single_dict_result_not_in_list(self, mock_post, patched_session):
         """Test handling a single dict result returned by the API instead of a list."""
         media_file = {"id": "mf-001", "status": "Ready", "mediaType": "Video"}

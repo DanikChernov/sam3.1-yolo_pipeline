@@ -8,21 +8,24 @@ from unittest.mock import patch, MagicMock
 import requests
 import pytest
 
-import src.retrieval_interface_motive as motive_module
-from src.retrieval_interface_motive import (
+import src.providers.motive as motive_module
+from src.providers.motive import (
     _calculate_duration,
     _get_cached_api_token,
     _make_headers,
     _resolve_business_name,
     download_video,
+    find_matching_video,
     find_ready_video,
     format_iso_datetime,
     get_api_token,
-    get_recall_status,
+    get_fleet_vehicles,
+    get_retrieval_media,
     parse_iso_datetime,
     request_video,
     SECRET_NAME_PREFIX,
     _API_TOKEN_CACHE,
+    HTTP_CODE_CONFLICT,
     HTTP_CODE_CREATED,
     HTTP_CODE_TOO_MANY_REQUESTS,
 )
@@ -57,7 +60,7 @@ def clear_token_cache():
 def patched_token():
     """Patch _get_cached_api_token so tests bypass Secret Manager."""
     with patch(
-        "src.retrieval_interface_motive._get_cached_api_token",
+        "src.providers.motive._get_cached_api_token",
         return_value=TEST_API_TOKEN,
     ) as mock:
         yield mock
@@ -147,20 +150,20 @@ class TestFormatISODatetime:
 class TestResolveBusinessName:
     """Tests for _resolve_business_name function."""
 
-    @patch("src.retrieval_interface_motive.get_business_name", return_value="fleet-co")
+    @patch("src.providers.motive.get_business_name", return_value="fleet-co")
     def test_resolve_business_name_success(self, mock_db):
         """Test returning the business name successfully when the database lookup succeeds."""
         result = _resolve_business_name(BUSINESS_ID)
         assert result == "fleet-co"
         mock_db.assert_called_once_with(BUSINESS_ID)
 
-    @patch("src.retrieval_interface_motive.get_business_name", return_value=None)
+    @patch("src.providers.motive.get_business_name", return_value=None)
     def test_resolve_business_name_return_name_none(self, mock_db):
         """Test raising ValueError when the database returns None for the business name."""
         with pytest.raises(ValueError, match="Could not resolve business_name"):
             _resolve_business_name(BUSINESS_ID)
 
-    @patch("src.retrieval_interface_motive.get_business_name", return_value="")
+    @patch("src.providers.motive.get_business_name", return_value="")
     def test_resolve_business_name_return_name_empty(self, mock_db):
         """Test raising ValueError when the database returns an empty string for the business name."""
         with pytest.raises(ValueError, match="Could not resolve business_name"):
@@ -174,7 +177,7 @@ class TestResolveBusinessName:
 class TestGetApiToken:
     """Tests for get_api_token function."""
 
-    @patch("src.retrieval_interface_motive.secretmanager.SecretManagerServiceClient")
+    @patch("src.providers.motive.secretmanager.SecretManagerServiceClient")
     def test_get_api_token_return_token_successfully(self, mock_client_cls):
         """Test returning the decoded API token from Secret Manager successfully."""
         mock_client = MagicMock()
@@ -189,7 +192,7 @@ class TestGetApiToken:
         expected_name = f"{SECRET_NAME_PREFIX}fleet-co/versions/latest"
         mock_client.access_secret_version.assert_called_once_with(name=expected_name)
 
-    @patch("src.retrieval_interface_motive.secretmanager.SecretManagerServiceClient")
+    @patch("src.providers.motive.secretmanager.SecretManagerServiceClient")
     def test_get_api_token_raises_original_exception(self, mock_client_cls):
         """Test raising the original exception when Secret Manager access fails."""
         mock_client = MagicMock()
@@ -207,24 +210,24 @@ class TestGetApiToken:
 class TestGetCachedApiToken:
     """Tests for _get_cached_api_token function."""
 
-    @patch("src.retrieval_interface_motive.get_api_token", return_value=TEST_API_TOKEN)
-    @patch("src.retrieval_interface_motive._resolve_business_name", return_value="fleet-co")
+    @patch("src.providers.motive.get_api_token", return_value=TEST_API_TOKEN)
+    @patch("src.providers.motive._resolve_business_name", return_value="fleet-co")
     def test_get_cached_api_token_first_call(self, mock_name, mock_token):
         """Test fetching the token from Secret Manager and caching it on the first call."""
         result = _get_cached_api_token(BUSINESS_ID)
         assert result == TEST_API_TOKEN
         mock_token.assert_called_once_with("fleet-co")
 
-    @patch("src.retrieval_interface_motive.get_api_token", return_value=TEST_API_TOKEN)
-    @patch("src.retrieval_interface_motive._resolve_business_name", return_value="fleet-co")
+    @patch("src.providers.motive.get_api_token", return_value=TEST_API_TOKEN)
+    @patch("src.providers.motive._resolve_business_name", return_value="fleet-co")
     def test_get_cached_api_token_returns_cached(self, mock_name, mock_token):
         """Test returning the cached token on subsequent calls without hitting Secret Manager."""
         _get_cached_api_token(BUSINESS_ID)
         _get_cached_api_token(BUSINESS_ID)
         mock_token.assert_called_once()
 
-    @patch("src.retrieval_interface_motive.get_api_token", return_value=TEST_API_TOKEN)
-    @patch("src.retrieval_interface_motive._resolve_business_name", return_value="fleet-co")
+    @patch("src.providers.motive.get_api_token", return_value=TEST_API_TOKEN)
+    @patch("src.providers.motive._resolve_business_name", return_value="fleet-co")
     def test_get_cached_api_token_fetches_separately(self, mock_name, mock_token):
         """Test fetching a separate token for each distinct business_id."""
         other_id = uuid.UUID("00000000-0000-0000-0000-000000000099")
@@ -315,7 +318,7 @@ class TestRequestVideo:
         assert message == "dry-run"
         patched_token.assert_not_called()
 
-    @patch("src.retrieval_interface_motive.requests.post")
+    @patch("src.providers.motive.requests.post")
     def test_request_video_success(self, mock_post, patched_token):
         """Test returning the recall_id and 201 status on a successful video recall request."""
         mock_post.return_value = _make_response(
@@ -333,7 +336,7 @@ class TestRequestVideo:
         assert status_code == 201
         assert message is None
 
-    @patch("src.retrieval_interface_motive.requests.post")
+    @patch("src.providers.motive.requests.post")
     def test_request_video_payload_fields(self, mock_post, patched_token):
         """Test sending all required payload fields in the video recall POST request."""
         mock_post.return_value = _make_response(status_code=201, json_body={"id": "x"})
@@ -350,7 +353,7 @@ class TestRequestVideo:
         assert payload["recall_type"] == "regular"
         assert payload["duration"] == 1
 
-    @patch("src.retrieval_interface_motive.requests.post")
+    @patch("src.providers.motive.requests.post")
     def test_request_video_returns_error_key_message(self, mock_post, patched_token):
         """Test returning None recall_id with 429 status when API responds with rate limit error message."""
         mock_post.return_value = _make_response(
@@ -369,7 +372,7 @@ class TestRequestVideo:
         assert status_code == 429
         assert message == "Rate limit exceeded"
 
-    @patch("src.retrieval_interface_motive.requests.post")
+    @patch("src.providers.motive.requests.post")
     def test_request_video_returns_fallback(self, mock_post, patched_token):
         """Test returning a fallback Retry-After message when the 429 response has no error field."""
         mock_post.return_value = _make_response(
@@ -387,7 +390,25 @@ class TestRequestVideo:
         assert status_code == 429
         assert "60" in message
 
-    @patch("src.retrieval_interface_motive.requests.post")
+    @patch("src.providers.motive.requests.post")
+    def test_request_video_conflict_returns_none_with_409(self, mock_post, patched_token):
+        """Test returning None recall_id with 409 status when the same request already exists."""
+        mock_post.return_value = _make_response(
+            status_code=409,
+            json_body={"error": "A video recall request with the same parameters already exists"},
+        )
+        recall_id, lowres, status_code, message = request_video(
+            "vehicle-001",
+            "2024-03-01T08:00:00Z",
+            "2024-03-01T08:01:00Z",
+            BUSINESS_ID,
+        )
+        assert recall_id is None
+        assert lowres is None
+        assert status_code == HTTP_CODE_CONFLICT
+        assert message == "conflict"
+
+    @patch("src.providers.motive.requests.post")
     def test_request_video_http_error(self, mock_post, patched_token):
         """Test returning None recall_id and error message on a non-201 non-429 HTTP status."""
         mock_post.return_value = _make_response(
@@ -406,7 +427,7 @@ class TestRequestVideo:
         assert status_code == 400
         assert message == "Invalid vehicle number"
 
-    @patch("src.retrieval_interface_motive.requests.post")
+    @patch("src.providers.motive.requests.post")
     def test_request_video_falls_back_no_error_key(self, mock_post, patched_token):
         """Test using response.text as the error message when the error JSON key is absent."""
         mock_post.return_value = _make_response(
@@ -424,7 +445,7 @@ class TestRequestVideo:
         assert status_code == 500
         assert message == "Internal Server Error"
 
-    @patch("src.retrieval_interface_motive.requests.post")
+    @patch("src.providers.motive.requests.post")
     def test_request_video_exception_returns_none_and_zero_status(self, mock_post, patched_token):
         """Test returning None recall_id and status 0 when a network exception occurs."""
         mock_post.side_effect = requests.exceptions.ConnectionError("network down")
@@ -441,14 +462,14 @@ class TestRequestVideo:
 
 
 # ---------------------------------------------------------------------------
-# get_recall_status
+# get_retrieval_media
 # ---------------------------------------------------------------------------
 
-class TestGetRecallStatus:
-    """Tests for get_recall_status function."""
+class TestGetRetrievalMedia:
+    """Tests for get_retrieval_media function."""
 
-    @patch("src.retrieval_interface_motive.requests.get")
-    def test_get_recall_status_returns_cameras_list(self, mock_get, patched_token):
+    @patch("src.providers.motive.requests.get")
+    def test_get_retrieval_media_returns_cameras_list(self, mock_get, patched_token):
         """Test returning the cameras list when the API reports ready camera data."""
         cameras = [
             {"position": "front_facing", "status": "success", "download_url": "https://example.com/v.mp4"}
@@ -457,49 +478,148 @@ class TestGetRecallStatus:
             status_code=200,
             json_body={"cameras": cameras, "status": "completed"},
         )
-        result = get_recall_status("recall-001", BUSINESS_ID)
+        result = get_retrieval_media("recall-001", BUSINESS_ID)
 
         assert result is not None
         assert len(result) == 1
         assert result[0]["position"] == "front_facing"
 
-    @patch("src.retrieval_interface_motive.requests.get")
-    def test_get_recall_status_cameras_list_is_empty(self, mock_get, patched_token):
+    @patch("src.providers.motive.requests.get")
+    def test_get_retrieval_media_cameras_list_is_empty(self, mock_get, patched_token):
         """Test returning None when the API response contains no cameras yet."""
         mock_get.return_value = _make_response(
             status_code=200,
             json_body={"cameras": [], "status": "pending"},
         )
-        assert get_recall_status("recall-001", BUSINESS_ID) is None
+        assert get_retrieval_media("recall-001", BUSINESS_ID) is None
 
-    @patch("src.retrieval_interface_motive.requests.get")
-    def test_get_recall_status_cameras_key_missing(self, mock_get, patched_token):
+    @patch("src.providers.motive.requests.get")
+    def test_get_retrieval_media_cameras_key_missing(self, mock_get, patched_token):
         """Test returning None when the cameras key is absent from the API response."""
         mock_get.return_value = _make_response(status_code=200, json_body={})
-        assert get_recall_status("recall-001", BUSINESS_ID) is None
+        assert get_retrieval_media("recall-001", BUSINESS_ID) is None
 
-    @patch("src.retrieval_interface_motive.requests.get")
-    def test_get_recall_status_non_200_status(self, mock_get, patched_token):
+    @patch("src.providers.motive.requests.get")
+    def test_get_retrieval_media_non_200_status(self, mock_get, patched_token):
         """Test returning None when the API responds with a non-200 HTTP status."""
         mock_get.return_value = _make_response(status_code=404, text="Not found")
-        assert get_recall_status("recall-001", BUSINESS_ID) is None
+        assert get_retrieval_media("recall-001", BUSINESS_ID) is None
 
-    @patch("src.retrieval_interface_motive.requests.get")
-    def test_get_recall_status_request_exception(self, mock_get, patched_token):
+    @patch("src.providers.motive.requests.get")
+    def test_get_retrieval_media_request_exception(self, mock_get, patched_token):
         """Test returning None when a network exception occurs during the status poll."""
         mock_get.side_effect = requests.exceptions.ConnectionError("timeout")
-        assert get_recall_status("recall-001", BUSINESS_ID) is None
+        assert get_retrieval_media("recall-001", BUSINESS_ID) is None
 
-    @patch("src.retrieval_interface_motive.requests.get")
-    def test_get_recall_status_calls_correct_url(self, mock_get, patched_token):
+    @patch("src.providers.motive.requests.get")
+    def test_get_retrieval_media_calls_correct_url(self, mock_get, patched_token):
         """Test constructing the request URL with the recall_id path segment correctly."""
         mock_get.return_value = _make_response(
             status_code=200,
             json_body={"cameras": [{"position": "front_facing", "status": "success"}]},
         )
-        get_recall_status("recall-xyz", BUSINESS_ID)
+        get_retrieval_media("recall-xyz", BUSINESS_ID)
         called_url = mock_get.call_args[0][0]
         assert called_url.endswith("/recall-xyz")
+
+
+# ---------------------------------------------------------------------------
+# get_fleet_vehicles
+# ---------------------------------------------------------------------------
+
+class TestGetFleetVehicles:
+    """Tests for get_fleet_vehicles function."""
+
+    @patch("src.providers.motive.requests.get")
+    def test_get_fleet_vehicles_returns_vehicles(self, mock_get, patched_token):
+        """Test returning a list of vehicle dicts with id mapped to vehicle_number."""
+        mock_get.return_value = _make_response(
+            status_code=200,
+            json_body={
+                "vehicles": [
+                    {"id": 1, "number": "TRUCK001", "make": "Freightliner", "model": "Cascadia"},
+                    {"id": 2, "number": "TRUCK002", "make": "Peterbilt", "model": "579"},
+                ],
+                "pagination": {"total": 2, "per_page": 100, "page_no": 1},
+            },
+        )
+        result = get_fleet_vehicles(BUSINESS_ID)
+        assert len(result) == 2
+        assert result[0]["id"] == "TRUCK001"
+        assert result[1]["id"] == "TRUCK002"
+
+    @patch("src.providers.motive.requests.get")
+    def test_get_fleet_vehicles_non_200_returns_empty(self, mock_get, patched_token):
+        """Test returning an empty list when the API responds with a non-200 status."""
+        mock_get.return_value = _make_response(status_code=403, text="Forbidden")
+        assert get_fleet_vehicles(BUSINESS_ID) == []
+
+    @patch("src.providers.motive.requests.get")
+    def test_get_fleet_vehicles_request_exception_returns_empty(self, mock_get, patched_token):
+        """Test returning an empty list when a network exception occurs."""
+        mock_get.side_effect = requests.exceptions.ConnectionError("timeout")
+        assert get_fleet_vehicles(BUSINESS_ID) == []
+
+    @patch("src.providers.motive.requests.get")
+    def test_get_fleet_vehicles_paginates(self, mock_get, patched_token):
+        """Test fetching all pages when total exceeds per_page."""
+        page1 = _make_response(
+            status_code=200,
+            json_body={
+                "vehicles": [{"id": 1, "number": "T001", "make": "", "model": ""}],
+                "pagination": {"total": 2, "per_page": 1, "page_no": 1},
+            },
+        )
+        page2 = _make_response(
+            status_code=200,
+            json_body={
+                "vehicles": [{"id": 2, "number": "T002", "make": "", "model": ""}],
+                "pagination": {"total": 2, "per_page": 1, "page_no": 2},
+            },
+        )
+        mock_get.side_effect = [page1, page2]
+        result = get_fleet_vehicles(BUSINESS_ID)
+        assert len(result) == 2
+        assert mock_get.call_count == 2
+
+
+# ---------------------------------------------------------------------------
+# find_matching_video
+# ---------------------------------------------------------------------------
+
+class TestFindMatchingVideo:
+    """Tests for find_matching_video interface wrapper."""
+
+    def test_find_matching_video_delegates_to_find_ready_video(self):
+        """Test that find_matching_video returns the same result as find_ready_video."""
+        cameras = [
+            {
+                "position": "front_facing",
+                "status": "success",
+                "download_url": "https://example.com/video.mp4",
+                "expires_at": "2024-03-01T09:00:00Z",
+            }
+        ]
+        result = find_matching_video(cameras)
+        assert result is not None
+        url, _ = result
+        assert url == "https://example.com/video.mp4"
+
+    def test_find_matching_video_ignores_time_params(self):
+        """Test that time ref params are accepted but do not affect the result."""
+        from datetime import datetime, timezone
+        cameras = [
+            {"position": "front_facing", "status": "success", "download_url": "https://example.com/v.mp4"}
+        ]
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        end = datetime(2024, 1, 1, 0, 1, tzinfo=timezone.utc)
+        result_with_times = find_matching_video(cameras, start, end)
+        result_without = find_matching_video(cameras)
+        assert result_with_times == result_without
+
+    def test_find_matching_video_returns_none_on_empty(self):
+        """Test returning None when no cameras are ready."""
+        assert find_matching_video([]) is None
 
 
 # ---------------------------------------------------------------------------
@@ -588,7 +708,7 @@ class TestFindReadyVideo:
 class TestDownloadVideo:
     """Tests for download_video function."""
 
-    @patch("src.retrieval_interface_motive.requests.get")
+    @patch("src.providers.motive.requests.get")
     def test_download_video_success(self, mock_get, tmp_path):
         """Test returning the local file path after successfully streaming video chunks."""
         mock_response = MagicMock()
@@ -598,13 +718,13 @@ class TestDownloadVideo:
         mock_response.iter_content.return_value = [b"chunk1", b"chunk2"]
         mock_get.return_value = mock_response
 
-        with patch("src.retrieval_interface_motive.tempfile.mkdtemp", return_value=str(tmp_path)):
+        with patch("src.providers.motive.tempfile.mkdtemp", return_value=str(tmp_path)):
             result = download_video("https://example.com/video.mp4")
 
         assert result is not None
         assert result.endswith("video.mp4")
 
-    @patch("src.retrieval_interface_motive.requests.get")
+    @patch("src.providers.motive.requests.get")
     def test_download_video_non_200_status(self, mock_get):
         """Test returning None when the download URL responds with a non-200 HTTP status."""
         mock_response = MagicMock()
@@ -616,21 +736,21 @@ class TestDownloadVideo:
         result = download_video("https://example.com/video.mp4")
         assert result is None
 
-    @patch("src.retrieval_interface_motive.requests.get")
+    @patch("src.providers.motive.requests.get")
     def test_download_video_request_exception(self, mock_get):
         """Test returning None when a network exception occurs during video download."""
         mock_get.side_effect = requests.exceptions.ConnectionError("connection refused")
         result = download_video("https://example.com/video.mp4")
         assert result is None
 
-    @patch("src.retrieval_interface_motive.requests.get")
+    @patch("src.providers.motive.requests.get")
     def test_download_video_generic_exception(self, mock_get):
         """Test returning None when an unexpected exception occurs during the download."""
         mock_get.side_effect = OSError("disk full")
         result = download_video("https://example.com/video.mp4")
         assert result is None
 
-    @patch("src.retrieval_interface_motive.requests.get")
+    @patch("src.providers.motive.requests.get")
     def test_download_video_skips_empty_chunks(self, mock_get, tmp_path):
         """Test writing only non-empty chunks to the file and still returning a valid path."""
         mock_response = MagicMock()
@@ -640,7 +760,7 @@ class TestDownloadVideo:
         mock_response.iter_content.return_value = [b"data", b"", b"more"]
         mock_get.return_value = mock_response
 
-        with patch("src.retrieval_interface_motive.tempfile.mkdtemp", return_value=str(tmp_path)):
+        with patch("src.providers.motive.tempfile.mkdtemp", return_value=str(tmp_path)):
             result = download_video("https://example.com/video.mp4")
 
         assert result is not None

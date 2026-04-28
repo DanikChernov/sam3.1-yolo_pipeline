@@ -48,7 +48,7 @@ from src.db import SessionArtifacts, SessionTrajectory, get_pending_video_artifa
 from src.data_models import VideoArtifact
 from src.geo_utils import parse_geo_location_ewkb
 from src.gcs import upload_to_gcs, check_gcs_access, download_from_gcs
-from src.retrieval_interface_samsara import (
+from src.providers.samsara import (
     get_retrieval_media,
     download_video,
 )

@@ -25,7 +25,7 @@ from src.trajectory_stop_detection import (
     generate_stop_summary,
     find_closest_stop_to_work_order,
 )
-from src.retrieval_interface_samsara import request_video
+from src.providers.samsara import request_video
 import src.metrics as metrics
 
 logger = logging.getLogger(__name__)

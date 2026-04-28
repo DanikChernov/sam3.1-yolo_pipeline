@@ -397,6 +397,29 @@ def get_business_name(business_id: uuid.UUID) -> str | None:
 
 
 @retry_db
+def get_fleet_provider(business_id: uuid.UUID) -> str | None:
+    """Look up the fleet_provider from hh_core.hh_business by business_id."""
+    if not SessionTrajectory:
+        logger.error("RO Database not configured.")
+        return None
+    db = SessionTrajectory()
+    try:
+        result = db.execute(
+            text("SELECT fleet_provider FROM hh_core.hh_business WHERE rowid = :bid"),
+            {"bid": str(business_id)},
+        ).fetchone()
+        if result:
+            return result[0]
+        logger.warning(f"No fleet_provider found for business_id={business_id}")
+        return None
+    except Exception as e:
+        logger.error(f"Error looking up fleet_provider for {business_id}: {e}")
+        raise
+    finally:
+        db.close()
+
+
+@retry_db
 def get_pending_video_artifacts(days: int = 3, limit: int = 50) -> List[VideoArtifact]:
     """
     Retrieves video artifact records with status 'pending' created over the last N days.

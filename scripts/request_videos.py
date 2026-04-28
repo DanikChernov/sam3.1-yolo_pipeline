@@ -57,12 +57,7 @@ from src.trajectory_stop_detection import (
     find_closest_stop_to_work_order,
     log_points_table,
 )
-from src.retrieval_interface_samsara import (
-    request_video,
-    _get_cached_api_token,
-    format_iso_datetime,
-    get_fleet_vehicles,
-)
+from src.fleet_provider import FleetProvider, get_provider
 
 import requests
 
@@ -81,8 +76,6 @@ DBSCAN_EPS_METERS = 10.0
 DBSCAN_MIN_SAMPLES = 2
 DBSCAN_TEMPORAL_WEIGHT = 0.001
 
-SAMSARA_STATS_URL = "https://api.samsara.com/fleet/vehicles/stats/history"
-HTTP_TIMEOUT = 30
 
 LOGS_DIR = "logs"
 
@@ -321,83 +314,6 @@ def parse_time_range(time_range: str, service_date: str) -> Tuple[datetime, date
     max_time = datetime.fromisoformat(f"{service_date}T{end_str}:00+00:00")
     return min_time, max_time
 
-
-def get_trajectory_from_samsara(
-    vehicle_id: str,
-    business_id: uuid.UUID,
-    min_time: datetime,
-    max_time: datetime,
-) -> pd.DataFrame:
-    """Fetch GPS trajectory from Samsara vehicle stats history API.
-
-    Returns a DataFrame with columns: timestamp, lat, lon, x, y
-    (same schema as convert_locations_to_dataframe output).
-    """
-    token = _get_cached_api_token(business_id)
-    headers = {"Authorization": f"Bearer {token}"}
-    params = {
-        "vehicleIds": vehicle_id,
-        "startTime": format_iso_datetime(min_time),
-        "endTime": format_iso_datetime(max_time),
-        "types": "gps",
-    }
-
-    response = requests.get(
-        SAMSARA_STATS_URL, headers=headers, params=params, timeout=HTTP_TIMEOUT
-    )
-    if response.status_code != 200:
-        logger.error(
-            f"Samsara stats API failed ({response.status_code}): {response.text}"
-        )
-        return pd.DataFrame(columns=["timestamp", "lat", "lon", "x", "y"])
-
-    data = response.json().get("data", [])
-    if not data:
-        logger.info("No vehicle data returned from Samsara stats API")
-        return pd.DataFrame(columns=["timestamp", "lat", "lon", "x", "y"])
-
-    # Parse GPS points from the first (only) vehicle in the response
-    vehicle_data = data[0] if data else {}
-    gps_points = vehicle_data.get("gps", [])
-    logger.debug(
-        f"Retrieved {len(gps_points)} GPS points from Samsara for vehicle {vehicle_id}"
-    )
-
-    if not gps_points:
-        return pd.DataFrame(columns=["timestamp", "lat", "lon", "x", "y"])
-
-    rows = []
-    for pt in gps_points:
-        lat = pt.get("latitude")
-        lon = pt.get("longitude")
-        time_str = pt.get("time", "")
-        if lat is None or lon is None:
-            continue
-        try:
-            ts = datetime.fromisoformat(time_str.replace("Z", "+00:00"))
-        except ValueError:
-            continue
-        rows.append({"timestamp": ts.timestamp(), "lat": lat, "lon": lon})
-
-    if not rows:
-        return pd.DataFrame(columns=["timestamp", "lat", "lon", "x", "y"])
-
-    df = pd.DataFrame(rows).sort_values("timestamp").reset_index(drop=True)
-
-    # Convert lat/lon to UTM (same as convert_locations_to_dataframe)
-    from pyproj import Transformer
-
-    mean_lon = df["lon"].mean()
-    mean_lat = df["lat"].mean()
-    utm_zone = int(np.floor((mean_lon + 180) / 6) + 1)
-    hemisphere = "north" if mean_lat >= 0 else "south"
-    epsg_code = 32600 + utm_zone if hemisphere == "north" else 32700 + utm_zone
-    transformer = Transformer.from_crs("EPSG:4326", f"EPSG:{epsg_code}", always_xy=True)
-    x_coords, y_coords = transformer.transform(df["lon"].values, df["lat"].values)
-    df["x"] = x_coords
-    df["y"] = y_coords
-
-    return df
 
 
 def filter_points_in_geofence(
@@ -978,6 +894,7 @@ def process_work_order(
     route_id: str,
     service_date: str,
     vehicle_id: str,
+    provider: FleetProvider,
     dry_run: bool = False,
     geofence_radius: float = GEOFENCE_RADIUS_METERS,
     debug_plot: Optional[str] = None,
@@ -1228,8 +1145,7 @@ def process_work_order(
             )
             continue
 
-        # Request video from Samsara
-        retrieval_id, lowres_retrieval_id, status_code, status_message = request_video(
+        retrieval_id, lowres_retrieval_id, status_code, status_message = provider.request_video(
             vehicle_id,
             start_time_iso,
             end_time_iso,
@@ -1294,6 +1210,185 @@ def process_work_order(
         visualize_work_order(wo_data, viz_passes, viz_service_points, output_path=out)
 
     return results
+
+
+def run_batch(
+    business_id: str,
+    service_date: str,
+    time_range: str,
+    route_id: Optional[str] = None,
+    vehicle_id: Optional[str] = None,
+    dry_run: bool = False,
+    geofence_radius: float = GEOFENCE_RADIUS_METERS,
+    plot_dir: Optional[str] = None,
+    overall_map: bool = False,
+    verbose: bool = False,
+) -> dict:
+    """
+    Core batch processing logic. Resolves routes and vehicles, detects stops,
+    and requests videos from the fleet provider.
+
+    Returns a summary dict. Raises ValueError on fatal configuration errors
+    (no routes found, DB not configured) so the caller can map it to exit 1
+    or an HTTP 400.
+    """
+    if route_id:
+        route_ids = [route_id]
+    else:
+        route_info = get_route_ids_by_date(service_date, uuid.UUID(business_id))
+        if not route_info:
+            raise ValueError(f"No routes found for date {service_date}")
+        route_ids = [r["route_id"] for r in route_info]
+        for r in route_info:
+            logger.info(f"  Route {r['route_id']}: {r['num_stops']} stops")
+
+    min_time, max_time = parse_time_range(time_range, service_date)
+    logger.info(
+        f"Trajectory time range: {min_time.isoformat()} - {max_time.isoformat()}"
+    )
+
+    provider = get_provider(uuid.UUID(business_id))
+
+    if vehicle_id:
+        vehicle_ids = [vehicle_id]
+    else:
+        fleet = provider.get_fleet_vehicles(uuid.UUID(business_id))
+        vehicle_ids = [v["id"] for v in fleet]
+        logger.info(
+            f"No --vehicle-id specified, processing {len(vehicle_ids)} fleet vehicles"
+        )
+
+    if plot_dir and plot_dir != "show":
+        os.makedirs(plot_dir, exist_ok=True)
+
+    grand_requested = 0
+    grand_reused = 0
+    grand_skipped = 0
+    grand_failed = 0
+    grand_wo_count = 0
+
+    for r_id in route_ids:
+        logger.info(f"### Route {r_id} ###")
+
+        work_orders = get_work_orders_by_route(
+            uuid.UUID(r_id), service_date, uuid.UUID(business_id)
+        )
+        if not work_orders:
+            logger.info(f"Route {r_id}: no work orders found, skipping")
+            continue
+
+        logger.info(f"Route {r_id}: {len(work_orders)} work orders")
+        grand_wo_count += len(work_orders)
+
+        for vid in vehicle_ids:
+            logger.debug(f"=== Route {r_id} / Vehicle {vid} ===")
+
+            if plot_dir and plot_dir != "show":
+                vid_plot_dir = os.path.join(plot_dir, r_id, vid)
+                os.makedirs(vid_plot_dir, exist_ok=True)
+            else:
+                vid_plot_dir = plot_dir  # None or "show"
+
+            full_df = provider.get_trajectory(
+                vid, uuid.UUID(business_id), min_time, max_time
+            )
+            if full_df.empty:
+                logger.info(f"Vehicle {vid}: no trajectory data, skipping")
+                continue
+
+            logger.debug(
+                f"Vehicle {vid}: {len(full_df)} points, "
+                f"time range: {datetime.fromtimestamp(full_df['timestamp'].min()).isoformat()} - "
+                f"{datetime.fromtimestamp(full_df['timestamp'].max()).isoformat()}"
+            )
+
+            if plot_dir and overall_map:
+                overview_path = (
+                    None
+                    if plot_dir == "show"
+                    else os.path.join(vid_plot_dir, "_overview.png")
+                )
+                visualize_overview(full_df, work_orders, output_path=overview_path)
+
+            cnt_requested = 0
+            cnt_reused = 0
+            cnt_skipped = 0
+            cnt_failed = 0
+
+            for wo_data in tqdm(
+                work_orders,
+                desc=f"Route {r_id[:8]} / Vehicle {vid}",
+                disable=verbose,
+            ):
+                if vid_plot_dir == "show":
+                    debug_plot = "show"
+                elif vid_plot_dir:
+                    debug_plot = os.path.join(
+                        vid_plot_dir, f"{wo_data['work_order_id']}.png"
+                    )
+                else:
+                    debug_plot = None
+
+                try:
+                    results = process_work_order(
+                        wo_data,
+                        full_df,
+                        business_id,
+                        r_id,
+                        service_date,
+                        vid,
+                        provider=provider,
+                        dry_run=dry_run,
+                        geofence_radius=geofence_radius,
+                        debug_plot=debug_plot,
+                    )
+                    for r in results:
+                        if r["status"] in ("requested", "dry_run"):
+                            cnt_requested += 1
+                            metrics.video_batch_request("requested")
+                        elif r["status"] == "reused":
+                            cnt_reused += 1
+                            metrics.video_batch_request("reused")
+                        elif r["status"] in ("skipped", "already_exists"):
+                            cnt_skipped += 1
+                            metrics.video_batch_request("skipped")
+                        elif r["status"] == "failed":
+                            cnt_failed += 1
+                            metrics.video_batch_request("failed")
+                except Exception as e:
+                    logger.error(
+                        f"Error processing WO {wo_data.get('work_order_id')} for vehicle {vid}: {e}",
+                        exc_info=True,
+                    )
+                    cnt_failed += 1
+
+            logger.debug(
+                f"Vehicle {vid}: {cnt_requested} requested, "
+                f"{cnt_reused} reused, "
+                f"{cnt_skipped} skipped, {cnt_failed} failed"
+            )
+            grand_requested += cnt_requested
+            grand_reused += cnt_reused
+            grand_skipped += cnt_skipped
+            grand_failed += cnt_failed
+
+    logger.info(
+        f"\nBatch complete ({len(route_ids)} route(s), {len(vehicle_ids)} vehicle(s)): "
+        f"{grand_requested} videos requested, "
+        f"{grand_reused} reused, "
+        f"{grand_skipped} skipped, {grand_failed} failed "
+        f"out of {grand_wo_count} work orders"
+    )
+
+    return {
+        "routes": len(route_ids),
+        "vehicles": len(vehicle_ids),
+        "work_orders": grand_wo_count,
+        "requested": grand_requested,
+        "reused": grand_reused,
+        "skipped": grand_skipped,
+        "failed": grand_failed,
+    }
 
 
 def main():
@@ -1364,167 +1459,23 @@ def main():
         logging.getLogger("urllib3").setLevel(logging.WARNING)
         logging.getLogger("PIL").setLevel(logging.WARNING)
 
-    geofence_radius = args.geofence_radius
-
-    business_id = args.business_id
-    service_date = args.service_date
-    vehicle_id = args.vehicle_id
-
-    # Resolve route IDs
-    if args.route_id:
-        route_ids = [args.route_id]
-    else:
-        route_info = get_route_ids_by_date(service_date, uuid.UUID(business_id))
-        if not route_info:
-            logger.error(f"No routes found for date {service_date}")
-            return 1
-        route_ids = [r["route_id"] for r in route_info]
-        for r in route_info:
-            logger.info(f"  Route {r['route_id']}: {r['num_stops']} stops")
-
-    # Resolve vehicle IDs
-    min_time, max_time = parse_time_range(args.time_range, service_date)
-    logger.info(
-        f"Trajectory time range: {min_time.isoformat()} - {max_time.isoformat()}"
-    )
-
-    if vehicle_id:
-        vehicle_ids = [vehicle_id]
-    else:
-        fleet = get_fleet_vehicles(uuid.UUID(business_id))
-        vehicle_ids = [v["id"] for v in fleet]
-        logger.info(
-            f"No --vehicle-id specified, processing {len(vehicle_ids)} fleet vehicles"
+    try:
+        run_batch(
+            business_id=args.business_id,
+            service_date=args.service_date,
+            time_range=args.time_range,
+            route_id=args.route_id,
+            vehicle_id=args.vehicle_id,
+            dry_run=args.dry_run,
+            geofence_radius=args.geofence_radius,
+            plot_dir=args.plot_dir if args.verbose else None,
+            overall_map=args.overall_map,
+            verbose=args.verbose,
         )
-
-    # Resolve debug_plot dir (only plot when -v is used)
-    plot_dir = args.plot_dir if args.verbose else None
-    if plot_dir and plot_dir != "show":
-        os.makedirs(plot_dir, exist_ok=True)
-
-    grand_requested = 0
-    grand_reused = 0
-    grand_skipped = 0
-    grand_failed = 0
-    grand_wo_count = 0
-
-    for route_id in route_ids:
-        logger.info(f"### Route {route_id} ###")
-
-        # Get work orders for this route
-        work_orders = get_work_orders_by_route(
-            uuid.UUID(route_id), service_date, uuid.UUID(business_id)
-        )
-        if not work_orders:
-            logger.info(f"Route {route_id}: no work orders found, skipping")
-            continue
-
-        logger.info(f"Route {route_id}: {len(work_orders)} work orders")
-        grand_wo_count += len(work_orders)
-
-        for vid in vehicle_ids:
-            logger.debug(f"=== Route {route_id} / Vehicle {vid} ===")
-
-            # Per-route/vehicle plot subdirectory
-            if plot_dir and plot_dir != "show":
-                vid_plot_dir = os.path.join(plot_dir, route_id, vid)
-                os.makedirs(vid_plot_dir, exist_ok=True)
-            else:
-                vid_plot_dir = plot_dir  # None or "show"
-
-            full_df = get_trajectory_from_samsara(
-                vid, uuid.UUID(business_id), min_time, max_time
-            )
-            if full_df.empty:
-                logger.info(f"Vehicle {vid}: no trajectory data, skipping")
-                continue
-
-            logger.debug(
-                f"Vehicle {vid}: {len(full_df)} points, "
-                f"time range: {datetime.fromtimestamp(full_df['timestamp'].min()).isoformat()} - "
-                f"{datetime.fromtimestamp(full_df['timestamp'].max()).isoformat()}"
-            )
-
-            # Overview plot: trajectory + all WO locations
-            if plot_dir and args.overall_map:
-                overview_path = (
-                    None
-                    if plot_dir == "show"
-                    else os.path.join(vid_plot_dir, "_overview.png")
-                )
-                visualize_overview(full_df, work_orders, output_path=overview_path)
-
-            cnt_requested = 0
-            cnt_reused = 0
-            cnt_skipped = 0
-            cnt_failed = 0
-
-            for wo_data in tqdm(
-                work_orders,
-                desc=f"Route {route_id[:8]} / Vehicle {vid}",
-                disable=args.verbose,
-            ):
-                if vid_plot_dir == "show":
-                    debug_plot = "show"
-                elif vid_plot_dir:
-                    debug_plot = os.path.join(
-                        vid_plot_dir, f"{wo_data['work_order_id']}.png"
-                    )
-                else:
-                    debug_plot = None
-
-                try:
-                    results = process_work_order(
-                        wo_data,
-                        full_df,
-                        business_id,
-                        route_id,
-                        service_date,
-                        vid,
-                        dry_run=args.dry_run,
-                        geofence_radius=geofence_radius,
-                        debug_plot=debug_plot,
-                    )
-                    for r in results:
-                        if r["status"] in ("requested", "dry_run"):
-                            cnt_requested += 1
-                            metrics.video_batch_request("requested")
-                        elif r["status"] == "reused":
-                            cnt_reused += 1
-                            metrics.video_batch_request("reused")
-                        elif r["status"] in ("skipped", "already_exists"):
-                            cnt_skipped += 1
-                            metrics.video_batch_request("skipped")
-                        elif r["status"] == "failed":
-                            cnt_failed += 1
-                            metrics.video_batch_request("failed")
-                except Exception as e:
-                    logger.error(
-                        f"Error processing WO {wo_data.get('work_order_id')} for vehicle {vid}: {e}",
-                        exc_info=True,
-                    )
-                    cnt_failed += 1
-
-            logger.debug(
-                f"Vehicle {vid}: {cnt_requested} requested, "
-                f"{cnt_reused} reused, "
-                f"{cnt_skipped} skipped, {cnt_failed} failed"
-            )
-            grand_requested += cnt_requested
-            grand_reused += cnt_reused
-            grand_skipped += cnt_skipped
-            grand_failed += cnt_failed
-
-    # Grand summary
-    logger.info(
-        f"\nBatch complete ({len(route_ids)} route(s), {len(vehicle_ids)} vehicle(s)): "
-        f"{grand_requested} videos requested, "
-        f"{grand_reused} reused, "
-        f"{grand_skipped} skipped, {grand_failed} failed "
-        f"out of {grand_wo_count} work orders"
-    )
-
-    return 0
+        return 0
+    except ValueError as e:
+        logger.error(str(e))
+        return 1
 
 
 if __name__ == "__main__":

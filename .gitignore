@@ -15,3 +15,8 @@ uv.lock
 CLAUDE.md
 *.log
 logs
+
+# test coverage artifacts
+.coverage
+coverage.xml
+htmlcov/

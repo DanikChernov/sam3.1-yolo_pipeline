@@ -17,7 +17,7 @@ from src.health_check import perform_health_check, validate_environment_variable
 from src.db import get_pending_video_artifacts, SessionArtifacts
 from src.data_models import VideoArtifact
 from src.gcs import upload_to_gcs, check_gcs_access
-from src.retrieval_interface_samsara import (
+from src.providers.samsara import (
     request_media_metadata,
     find_matching_video,
     parse_iso_datetime,

@@ -28,7 +28,7 @@ from tqdm import tqdm
 
 from src.db import SessionArtifacts
 from src.data_models import VideoArtifact
-from src.retrieval_interface_samsara import get_retrieval_media
+from src.providers.samsara import get_retrieval_media
 
 load_dotenv()
 

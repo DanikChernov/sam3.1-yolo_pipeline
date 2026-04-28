@@ -9,7 +9,7 @@ from datetime import datetime, timezone, timedelta
 from unittest.mock import patch, MagicMock
 import requests
 
-from src.retrieval_interface_samsara import (
+from src.providers.samsara import (
     _resolve_business_name,
     get_api_token,
     _get_cached_api_token,
@@ -41,14 +41,14 @@ def clear_token_cache():
 class TestResolveBusinessName:
     """Tests for _resolve_business_name function."""
 
-    @patch("src.retrieval_interface_samsara.get_business_name", return_value="acme")
+    @patch("src.providers.samsara.get_business_name", return_value="acme")
     def test_resolve_business_name_successfully(self, mock_get):
         """Test returning the business name when the database lookup succeeds."""
         result = _resolve_business_name(TEST_BUSINESS_ID)
         assert result == "acme"
         mock_get.assert_called_once_with(TEST_BUSINESS_ID)
 
-    @patch("src.retrieval_interface_samsara.get_business_name", return_value=None)
+    @patch("src.providers.samsara.get_business_name", return_value=None)
     def test_resolve_business_name_name_not_found(self, mock_get):
         """Test raising ValueError when the business name cannot be resolved from the database."""
         with pytest.raises(ValueError, match="Could not resolve business_name"):
@@ -58,7 +58,7 @@ class TestResolveBusinessName:
 class TestGetApiToken:
     """Tests for get_api_token function."""
 
-    @patch("src.retrieval_interface_samsara.secretmanager.SecretManagerServiceClient")
+    @patch("src.providers.samsara.secretmanager.SecretManagerServiceClient")
     def test_get_api_token_successfully(self, mock_client_class):
         """Test returning the API token from Secret Manager successfully."""
         mock_client = MagicMock()
@@ -72,7 +72,7 @@ class TestGetApiToken:
         assert result == "my-secret-token"
         mock_client.access_secret_version.assert_called_once()
 
-    @patch("src.retrieval_interface_samsara.secretmanager.SecretManagerServiceClient")
+    @patch("src.providers.samsara.secretmanager.SecretManagerServiceClient")
     def test_get_api_token_secret_manager_fails(self, mock_client_class):
         """Test re-raising the exception when Secret Manager access fails."""
         mock_client = MagicMock()
@@ -86,8 +86,8 @@ class TestGetApiToken:
 class TestGetCachedApiToken:
     """Tests for _get_cached_api_token function."""
 
-    @patch("src.retrieval_interface_samsara._resolve_business_name", return_value="acme")
-    @patch("src.retrieval_interface_samsara.get_api_token", return_value="fresh-token")
+    @patch("src.providers.samsara._resolve_business_name", return_value="acme")
+    @patch("src.providers.samsara.get_api_token", return_value="fresh-token")
     def test_get_cached_api_token_fetches_and_caches_token(
         self, mock_get_token, mock_resolve
     ):
@@ -97,8 +97,8 @@ class TestGetCachedApiToken:
         assert _API_TOKEN_CACHE[str(TEST_BUSINESS_ID)] == "fresh-token"
         mock_get_token.assert_called_once_with("acme")
 
-    @patch("src.retrieval_interface_samsara._resolve_business_name", return_value="acme")
-    @patch("src.retrieval_interface_samsara.get_api_token", return_value="fresh-token")
+    @patch("src.providers.samsara._resolve_business_name", return_value="acme")
+    @patch("src.providers.samsara.get_api_token", return_value="fresh-token")
     def test_get_cached_api_token_returns_cached_token(
         self, mock_get_token, mock_resolve
     ):
@@ -112,8 +112,8 @@ class TestGetCachedApiToken:
 class TestGetFleetVehicles:
     """Tests for get_fleet_vehicles function."""
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_get_fleet_vehicles_returns_all_vehicles(
         self, mock_get, mock_token
     ):
@@ -132,8 +132,8 @@ class TestGetFleetVehicles:
         assert result[0]["id"] == "v1"
         assert mock_get.call_count == 1
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_get_fleet_vehicles_follows_pagination_cursor(
         self, mock_get, mock_token
     ):
@@ -159,8 +159,8 @@ class TestGetFleetVehicles:
         _, kwargs = mock_get.call_args_list[1]
         assert kwargs["params"]["after"] == "cursor-abc"
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_get_fleet_vehicles_api_error(
         self, mock_get, mock_token
     ):
@@ -270,9 +270,9 @@ class TestFormatISODatetime:
 class TestRequestVideo:
     """Tests for request_video function."""
 
-    @patch("src.retrieval_interface_samsara.time.sleep")
-    @patch("src.retrieval_interface_samsara.requests.post")
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.time.sleep")
+    @patch("src.providers.samsara.requests.post")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
     def test_request_video_retrieval_ids_on_success(
         self, mock_token, mock_post, mock_sleep
     ):
@@ -296,9 +296,9 @@ class TestRequestVideo:
         assert msg == "available"
         assert mock_post.call_count == 2
 
-    @patch("src.retrieval_interface_samsara.time.sleep")
-    @patch("src.retrieval_interface_samsara.requests.post")
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.time.sleep")
+    @patch("src.providers.samsara.requests.post")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
     def test_request_video_retrieval_ids_on_api_error(
         self, mock_token, mock_post, mock_sleep
     ):
@@ -321,9 +321,9 @@ class TestRequestVideo:
         assert status == 400
         assert msg == "Bad request"
 
-    @patch("src.retrieval_interface_samsara.time.sleep")
-    @patch("src.retrieval_interface_samsara.requests.post")
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.time.sleep")
+    @patch("src.providers.samsara.requests.post")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
     def test_request_video_request_exception(
         self, mock_token, mock_post, mock_sleep
     ):
@@ -357,8 +357,8 @@ class TestRequestVideo:
 class TestRequestMediaMetadata:
     """Tests for request_media_metadata function."""
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_request_media_metadata_success(
         self, mock_get, mock_token
     ):
@@ -386,8 +386,8 @@ class TestRequestMediaMetadata:
         assert len(result) == 1
         assert result[0]["mediaType"] == "videoHighRes"
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_request_media_metadata_none_on_error_status(
         self, mock_get, mock_token
     ):
@@ -403,8 +403,8 @@ class TestRequestMediaMetadata:
 
         assert result is None
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_request_media_metadata_data_field_empty(
         self, mock_get, mock_token
     ):
@@ -420,8 +420,8 @@ class TestRequestMediaMetadata:
 
         assert result is None
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_request_media_metadata_media_list_empty(
         self, mock_get, mock_token
     ):
@@ -546,8 +546,8 @@ class TestFindMatchingVideo:
 class TestGetRetrievalMedia:
     """Tests for get_retrieval_media function."""
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_get_retrieval_media_success(self, mock_get, mock_token):
         """Test returning the media list when the retrieval API responds successfully."""
         mock_response = MagicMock()
@@ -562,8 +562,8 @@ class TestGetRetrievalMedia:
         assert result is not None
         assert len(result) == 1
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_get_retrieval_media_none_on_error_status(self, mock_get, mock_token):
         """Test returning None when the retrieval API returns a non-200 status code."""
         mock_response = MagicMock()
@@ -575,8 +575,8 @@ class TestGetRetrievalMedia:
 
         assert result is None
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_get_retrieval_media_media_list_is_empty(
         self, mock_get, mock_token
     ):
@@ -590,8 +590,8 @@ class TestGetRetrievalMedia:
 
         assert result is None
 
-    @patch("src.retrieval_interface_samsara._get_cached_api_token", return_value="tok")
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara._get_cached_api_token", return_value="tok")
+    @patch("src.providers.samsara.requests.get")
     def test_get_retrieval_media_request_exception(
         self, mock_get, mock_token
     ):
@@ -606,7 +606,7 @@ class TestGetRetrievalMedia:
 class TestDownloadVideo:
     """Tests for download_video function."""
 
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara.requests.get")
     def test_download_video_success(self, mock_get):
         """Test returning the path to the downloaded temp file when the download succeeds."""
         mock_response = MagicMock()
@@ -621,7 +621,7 @@ class TestDownloadVideo:
         assert result is not None
         assert result.endswith("video.mp4")
 
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara.requests.get")
     def test_download_video_none_on_error_status(self, mock_get):
         """Test returning None when the server responds with a non-200 status code."""
         mock_response = MagicMock()
@@ -634,7 +634,7 @@ class TestDownloadVideo:
 
         assert result is None
 
-    @patch("src.retrieval_interface_samsara.requests.get")
+    @patch("src.providers.samsara.requests.get")
     def test_download_video_request_exception(self, mock_get):
         """Test returning None when a network exception occurs during the download."""
         mock_get.side_effect = Exception("Connection refused")
