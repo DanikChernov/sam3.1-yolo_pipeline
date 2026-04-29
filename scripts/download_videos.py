@@ -46,12 +46,9 @@ from timezonefinder import TimezoneFinder
 
 from src.db import SessionArtifacts, SessionTrajectory, get_pending_video_artifacts
 from src.data_models import VideoArtifact
+from src.fleet_provider import get_provider
 from src.geo_utils import parse_geo_location_ewkb
 from src.gcs import upload_to_gcs, check_gcs_access, download_from_gcs
-from src.providers.samsara import (
-    get_retrieval_media,
-    download_video,
-)
 
 import warnings
 warnings.filterwarnings("ignore", category=FutureWarning, module="google")
@@ -394,16 +391,17 @@ def _download_and_upload_media_item(
     media_item: dict,
     file_path: str,
     quality_score: float,
+    business_id,
     dry_run: bool = False,
 ) -> Optional[Dict]:
     """Download a single media item, overlay timestamp, and upload to GCS.
 
     Returns a dict with video_info (duration_seconds, file_size_bytes) on success, or None on failure.
     """
-    url_info = media_item.get("urlInfo", {})
-    video_url = url_info.get("url")
-    if not video_url:
-        logger.error(f"Artifact {artifact.id}: no URL in media item")
+    provider = get_provider(business_id)
+    descriptor = provider.download_descriptor_from_media_item(media_item, business_id)
+    if not descriptor:
+        logger.error(f"Artifact {artifact.id}: no download descriptor in media item")
         return None
 
     if dry_run:
@@ -413,7 +411,7 @@ def _download_and_upload_media_item(
         )
         return {}
 
-    tmp_file = download_video(video_url)
+    tmp_file = provider.download_video(descriptor)
     if not tmp_file:
         logger.error(f"Artifact {artifact.id}: download failed for {file_path}")
         return None
@@ -470,7 +468,7 @@ def query_and_filter_retrieval_media(
         logger.debug(
             f"Artifact {artifact.id}: querying {rid_label}={rid} for vehicle={vehicle_id}"
         )
-        items = get_retrieval_media(rid, business_id=artifact.business_id)
+        items = get_provider(artifact.business_id).get_retrieval_media(rid, artifact.business_id)
         if items:
             media_items.extend(items)
 
@@ -605,7 +603,7 @@ def process_artifact(artifact: VideoArtifact, dry_run: bool = False) -> str:
             extra_inputs.append(camera_name)
 
         ok = _download_and_upload_media_item(
-            artifact, item, file_path, quality_score, dry_run
+            artifact, item, file_path, quality_score, artifact.business_id, dry_run
         )
         if ok:
             downloaded_any = True
