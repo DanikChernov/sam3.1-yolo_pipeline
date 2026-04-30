@@ -52,6 +52,7 @@ def upload_to_gcs(source_file_path: str, destination_blob_name: str) -> bool:
         upload_start = time.time()
         blob.upload_from_filename(source_file_path)
         metrics.latency("gcs_upload", time.time() - upload_start)
+        metrics.gcs_operation("upload", "success")
 
         logger.info(
             f"File {source_file_path} uploaded to {GCS_BUCKET_NAME}/{destination_blob_name}."
@@ -59,6 +60,7 @@ def upload_to_gcs(source_file_path: str, destination_blob_name: str) -> bool:
         return True
     except Exception as e:
         logger.error(f"Failed to upload {source_file_path} to GCS: {e}")
+        metrics.gcs_operation("upload", "failed")
         raise  # Re-raise to trigger retry
 
 
@@ -76,6 +78,7 @@ def copy_blob_in_gcs(source_blob_name: str, destination_blob_name: str) -> bool:
         bucket = storage_client.bucket(GCS_BUCKET_NAME)
         source_blob = bucket.blob(source_blob_name)
         bucket.copy_blob(source_blob, bucket, destination_blob_name)
+        metrics.gcs_operation("copy", "success")
         logger.info(
             f"Copied {source_blob_name} to {destination_blob_name} "
             f"in bucket {GCS_BUCKET_NAME}"
@@ -85,6 +88,7 @@ def copy_blob_in_gcs(source_blob_name: str, destination_blob_name: str) -> bool:
         logger.error(
             f"Failed to copy {source_blob_name} to {destination_blob_name}: {e}"
         )
+        metrics.gcs_operation("copy", "failed")
         raise
 
 
@@ -102,12 +106,14 @@ def download_from_gcs(source_blob_name: str, destination_file_path: str) -> bool
         bucket = storage_client.bucket(GCS_BUCKET_NAME)
         blob = bucket.blob(source_blob_name)
         blob.download_to_filename(destination_file_path)
+        metrics.gcs_operation("download", "success")
         logger.info(
             f"Downloaded {GCS_BUCKET_NAME}/{source_blob_name} to {destination_file_path}"
         )
         return True
     except Exception as e:
         logger.error(f"Failed to download {source_blob_name} from GCS: {e}")
+        metrics.gcs_operation("download", "failed")
         raise
 
 

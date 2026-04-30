@@ -66,6 +66,7 @@ def get_fleet_vehicles(business_id: uuid.UUID) -> List[dict]:
     headers = {"Authorization": f"Bearer {_get_cached_api_token(business_id)}"}
     all_vehicles = []
     params = {}
+    time_start = time.time()
 
     while True:
         response = requests.get(
@@ -75,6 +76,7 @@ def get_fleet_vehicles(business_id: uuid.UUID) -> List[dict]:
             logger.error(
                 f"Samsara fleet vehicles API failed ({response.status_code}): {response.text}"
             )
+            metrics.provider_request("samsara", "get_fleet_vehicles", "failed", time.time() - time_start)
             return all_vehicles
 
         body = response.json()
@@ -86,6 +88,7 @@ def get_fleet_vehicles(business_id: uuid.UUID) -> List[dict]:
         else:
             break
 
+    metrics.provider_request("samsara", "get_fleet_vehicles", "success", time.time() - time_start)
     logger.info(f"Retrieved {len(all_vehicles)} vehicles from Samsara fleet API")
     return all_vehicles
 
@@ -138,11 +141,11 @@ def _send_retrieval_request(
     payload: dict, headers: dict, label: str
 ) -> Tuple[Optional[str], int, str]:
     try:
-        t0 = time.time()
+        time_start = time.time()
         response = requests.post(
             RETRIEVAL_API_URL, json=payload, headers=headers, timeout=HTTP_TIMEOUT
         )
-        metrics.samsara_request("retrieval", "POST", str(response.status_code), time.time() - t0)
+        metrics.samsara_request("retrieval", "POST", str(response.status_code), time.time() - time_start)
 
         if response.status_code == HTTP_CODE_SUCCESS:
             data = response.json().get("data", {})
@@ -169,9 +172,9 @@ def request_media_metadata(
         "endTime": format_iso_datetime(end_time + REQUEST_TOLERANCE),
     }
 
-    t0 = time.time()
+    time_start = time.time()
     response = requests.get(MEDIA_API_URL, headers=headers, params=params, timeout=HTTP_TIMEOUT)
-    metrics.samsara_request("media", "GET", str(response.status_code), time.time() - t0)
+    metrics.samsara_request("media", "GET", str(response.status_code), time.time() - time_start)
 
     if response.status_code != HTTP_CODE_SUCCESS:
         logger.error(f"Samsara media API failed ({response.status_code}): {response.text}")
@@ -220,6 +223,7 @@ def get_retrieval_media(
 ) -> Optional[List[Dict]]:
     """Poll the Samsara retrieval endpoint for media by retrieval ID."""
     headers = {"Authorization": f"Bearer {_get_cached_api_token(business_id)}"}
+    time_start = time.time()
     try:
         response = requests.get(
             RETRIEVAL_API_URL,
@@ -229,8 +233,10 @@ def get_retrieval_media(
         )
         if response.status_code != HTTP_CODE_SUCCESS:
             logger.error(f"Samsara retrieval API failed ({response.status_code}): {response.text}")
+            metrics.provider_request("samsara", "get_retrieval_media", "failed", time.time() - time_start)
             return None
 
+        metrics.provider_request("samsara", "get_retrieval_media", "success", time.time() - time_start)
         media = response.json().get("data", {}).get("media", [])
         if not media:
             logger.info(f"No media found for retrieval_id={retrieval_id}")
@@ -238,6 +244,7 @@ def get_retrieval_media(
         return media
     except requests.exceptions.RequestException as e:
         logger.error(f"Samsara retrieval API request error: {e}")
+        metrics.provider_request("samsara", "get_retrieval_media", "failed", time.time() - time_start)
         return None
 
 
@@ -247,18 +254,18 @@ def download_video(url: str) -> Optional[str]:
         tmp_dir = tempfile.mkdtemp()
         tmp_file = os.path.join(tmp_dir, "video.mp4")
 
-        t0 = time.time()
+        time_start = time.time()
         with requests.get(url, stream=True, timeout=HTTP_TIMEOUT) as response:
             http_status = str(response.status_code)
             if response.status_code != HTTP_CODE_SUCCESS:
-                metrics.samsara_request("download", "GET", http_status, time.time() - t0)
+                metrics.samsara_request("download", "GET", http_status, time.time() - time_start)
                 logger.error(f"Samsara download failed ({response.status_code}) for {url}")
                 return None
             with open(tmp_file, "wb") as f:
                 for chunk in response.iter_content(chunk_size=8192):
                     if chunk:
                         f.write(chunk)
-        metrics.samsara_request("download", "GET", http_status, time.time() - t0)
+        metrics.samsara_request("download", "GET", http_status, time.time() - time_start)
         return tmp_file
     except Exception as exc:
         logger.error(f"Samsara download error for {url}: {exc}")
