@@ -1,5 +1,28 @@
 from prometheus_client import Counter, Histogram, Gauge
 
+# --- Provider API metrics (all providers) ---
+
+provider_api_requests_total = Counter(
+    "vision_provider_api_requests_total",
+    "Fleet provider API request outcomes",
+    ["provider", "operation", "status"],  # status: success, failed
+)
+
+provider_api_request_duration_seconds = Histogram(
+    "vision_provider_api_request_duration_seconds",
+    "Fleet provider API request duration in seconds",
+    ["provider", "operation"],
+    buckets=[0.1, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0],
+)
+
+# --- GCS operation metrics ---
+
+gcs_operations_total = Counter(
+    "vision_gcs_operations_total",
+    "GCS operation outcomes",
+    ["operation", "status"],  # operation: upload/download/copy, status: success/failed
+)
+
 # --- Samsara API metrics ---
 
 SAMSARA_REQUESTS_TOTAL = Counter(
@@ -58,11 +81,21 @@ vision_latency_seconds = Histogram(
 
 # --- Public helpers ---
 
+def provider_request(provider: str, operation: str, status: str, duration: float):
+    provider_api_requests_total.labels(provider=provider, operation=operation, status=status).inc()
+    provider_api_request_duration_seconds.labels(provider=provider, operation=operation).observe(duration)
+
+
+def gcs_operation(operation: str, status: str):
+    gcs_operations_total.labels(operation=operation, status=status).inc()
+
+
 def samsara_request(endpoint: str, method: str, status_code: str, duration: float):
     SAMSARA_REQUESTS_TOTAL.labels(endpoint=endpoint, method=method, status_code=status_code).inc()
     SAMSARA_REQUEST_DURATION.labels(endpoint=endpoint).observe(duration)
     if status_code == "429":
         SAMSARA_RATE_LIMITS.labels(endpoint=endpoint).inc()
+    provider_request("samsara", endpoint, "success" if status_code == "200" else "failed", duration)
 
 
 def pubsub_message(outcome: str):
