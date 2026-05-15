@@ -2,12 +2,15 @@ import math
 import os
 import requests
 import tempfile
+import time
 import uuid
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
 import logging
 from google.cloud import secretmanager
+
+import src.metrics as metrics
 
 from src.providers._utils import (
     _resolve_business_name,
@@ -73,6 +76,7 @@ def get_fleet_vehicles(business_id: uuid.UUID) -> List[dict]:
     headers = _make_headers(business_id)
     all_vehicles = []
     page = 1
+    time_start = time.time()
 
     while True:
         try:
@@ -86,6 +90,7 @@ def get_fleet_vehicles(business_id: uuid.UUID) -> List[dict]:
                 logger.error(
                     f"Motive vehicles API failed ({response.status_code}): {response.text}"
                 )
+                metrics.provider_request("motive", "get_fleet_vehicles", "failed", time.time() - time_start)
                 return all_vehicles
 
             body = response.json()
@@ -103,8 +108,10 @@ def get_fleet_vehicles(business_id: uuid.UUID) -> List[dict]:
 
         except requests.exceptions.RequestException as e:
             logger.error(f"Motive vehicles request error: {e}")
+            metrics.provider_request("motive", "get_fleet_vehicles", "failed", time.time() - time_start)
             return all_vehicles
 
+    metrics.provider_request("motive", "get_fleet_vehicles", "success", time.time() - time_start)
     logger.info(f"Retrieved {len(all_vehicles)} vehicles from Motive fleet API")
     return all_vehicles
 
@@ -150,6 +157,7 @@ def request_video(
 
     headers = {**_make_headers(business_id), "Content-Type": "application/json"}
 
+    time_start = time.time()
     try:
         response = requests.post(VIDEO_RECALL_URL, json=payload, headers=headers, timeout=HTTP_TIMEOUT)
         status_code = response.status_code
@@ -157,26 +165,31 @@ def request_video(
         if status_code == HTTP_CODE_CREATED:
             recall_id = str(response.json().get("id"))
             logger.info(f"Motive video request successful, recall_id={recall_id}")
+            metrics.provider_request("motive", "request_video", "success", time.time() - time_start)
             return (recall_id, None, status_code, None)
 
         if status_code == HTTP_CODE_CONFLICT:
             logger.info(
                 f"Motive video recall already exists for vehicle={vehicle_id}, start={start_time} (409)"
             )
+            metrics.provider_request("motive", "request_video", "success", time.time() - time_start)
             return (None, None, status_code, "conflict")
 
         if status_code == HTTP_CODE_TOO_MANY_REQUESTS:
             retry_after = response.headers.get("Retry-After", "unknown")
             error_msg = response.json().get("error", f"Rate limit exceeded, retry after {retry_after}s")
             logger.warning(f"Motive rate limit: {error_msg}")
+            metrics.provider_request("motive", "request_video", "failed", time.time() - time_start)
             return (None, None, status_code, error_msg)
 
         error_msg = response.json().get("error", response.text)
         logger.warning(f"Motive video request failed ({status_code}): {error_msg}")
+        metrics.provider_request("motive", "request_video", "failed", time.time() - time_start)
         return (None, None, status_code, error_msg)
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Motive video request exception: {e}")
+        metrics.provider_request("motive", "request_video", "failed", time.time() - time_start)
         return (None, None, 0, str(e))
 
 
@@ -188,18 +201,22 @@ def get_retrieval_media(
     Returns list of camera dicts when ready, None if not ready or failed.
     """
     url = f"{VIDEO_RECALL_URL}/{recall_id}"
+    time_start = time.time()
     try:
         response = requests.get(url, headers=_make_headers(business_id), timeout=HTTP_TIMEOUT)
 
         if response.status_code == HTTP_CODE_TOO_MANY_REQUESTS:
             retry_after = response.headers.get("Retry-After", "unknown")
             logger.warning(f"Motive rate limit polling recall {recall_id}, retry after {retry_after}s")
+            metrics.provider_request("motive", "get_retrieval_media", "failed", time.time() - time_start)
             return None
 
         if response.status_code != HTTP_CODE_SUCCESS:
             logger.error(f"Motive recall status failed ({response.status_code}): {response.text}")
+            metrics.provider_request("motive", "get_retrieval_media", "failed", time.time() - time_start)
             return None
 
+        metrics.provider_request("motive", "get_retrieval_media", "success", time.time() - time_start)
         data = response.json()
         cameras = data.get("cameras", [])
         if not cameras:
@@ -209,6 +226,7 @@ def get_retrieval_media(
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Motive recall status request error: {e}")
+        metrics.provider_request("motive", "get_retrieval_media", "failed", time.time() - time_start)
         return None
 
 
@@ -239,6 +257,7 @@ def find_matching_video(
 
 def download_video(url: str) -> Optional[str]:
     """Download video from URL to a temporary file. Returns local path or None."""
+    time_start = time.time()
     try:
         tmp_dir = tempfile.mkdtemp()
         tmp_file = os.path.join(tmp_dir, "video.mp4")
@@ -246,13 +265,16 @@ def download_video(url: str) -> Optional[str]:
         with requests.get(url, stream=True, timeout=HTTP_TIMEOUT) as response:
             if response.status_code != HTTP_CODE_SUCCESS:
                 logger.error(f"Motive download failed ({response.status_code}) for {url}")
+                metrics.provider_request("motive", "download_video", "failed", time.time() - time_start)
                 return None
             with open(tmp_file, "wb") as f:
                 for chunk in response.iter_content(chunk_size=8192):
                     if chunk:
                         f.write(chunk)
+        metrics.provider_request("motive", "download_video", "success", time.time() - time_start)
         return tmp_file
 
     except Exception as exc:
         logger.error(f"Motive download error for {url}: {exc}")
+        metrics.provider_request("motive", "download_video", "failed", time.time() - time_start)
         return None

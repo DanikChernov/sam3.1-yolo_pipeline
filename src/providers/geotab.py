@@ -2,12 +2,15 @@ import json
 import os
 import requests
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import logging
 from google.cloud import secretmanager
+
+import src.metrics as metrics
 
 from src.providers._utils import (
     _resolve_business_name,
@@ -147,10 +150,13 @@ def _retry_with_reauth(business_id: uuid.UUID, exc: Exception) -> Optional[Tuple
 def get_fleet_vehicles(business_id: uuid.UUID) -> List[dict]:
     """Fetch all devices (vehicles) from MyGeotab. Returns a single-page result."""
     credentials, server = _get_cached_session(business_id)
+    time_start = time.time()
     try:
         devices = _geotab_rpc(server, "Get", {"typeName": "Device"}, credentials) or []
+        metrics.provider_request("geotab", "get_fleet_vehicles", "success", time.time() - time_start)
     except Exception as e:
         logger.error(f"Failed to fetch GeoTab devices: {e}")
+        metrics.provider_request("geotab", "get_fleet_vehicles", "failed", time.time() - time_start)
         return []
     logger.info(f"Retrieved {len(devices)} devices from MyGeotab")
     return devices
@@ -289,6 +295,7 @@ def download_video(download_descriptor: dict) -> Optional[str]:
         "params": {"id": media_file_id, "credentials": credentials},
     }
 
+    time_start = time.time()
     try:
         tmp_dir = tempfile.mkdtemp()
         tmp_file = os.path.join(tmp_dir, "video.mp4")
@@ -298,15 +305,18 @@ def download_video(download_descriptor: dict) -> Optional[str]:
         ) as response:
             if response.status_code != HTTP_CODE_SUCCESS:
                 logger.error(f"GeoTab DownloadMediaFile failed ({response.status_code}) for id={media_file_id}")
+                metrics.provider_request("geotab", "download_video", "failed", time.time() - time_start)
                 return None
             with open(tmp_file, "wb") as f:
                 for chunk in response.iter_content(chunk_size=8192):
                     if chunk:
                         f.write(chunk)
+        metrics.provider_request("geotab", "download_video", "success", time.time() - time_start)
         return tmp_file
 
     except Exception as exc:
         logger.error(f"GeoTab download error for media_file_id={media_file_id}: {exc}")
+        metrics.provider_request("geotab", "download_video", "failed", time.time() - time_start)
         return None
 
 
@@ -343,6 +353,7 @@ def request_video(
     if effective_solution_id:
         entity["solutionId"] = effective_solution_id
 
+    time_start = time.time()
     try:
         media_file_id = _geotab_rpc(
             server, "Add", {"typeName": "MediaFile", "entity": entity}, credentials
@@ -351,12 +362,15 @@ def request_video(
             f"GeoTab video retrieval requested: vehicle={vehicle_id}, "
             f"start={start_time}, end={end_time}, mediaFileId={media_file_id}"
         )
+        metrics.provider_request("geotab", "request_video", "success", time.time() - time_start)
         return (str(media_file_id), None, HTTP_CODE_SUCCESS, "Requested")
     except ValueError as exc:
         logger.error(f"GeoTab Add[MediaFile] failed: {exc}")
+        metrics.provider_request("geotab", "request_video", "failed", time.time() - time_start)
         return (None, None, 0, str(exc))
     except requests.exceptions.RequestException as exc:
         logger.error(f"GeoTab Add[MediaFile] request error: {exc}")
+        metrics.provider_request("geotab", "request_video", "failed", time.time() - time_start)
         return (None, None, 0, str(exc))
 
 
@@ -370,6 +384,7 @@ def get_retrieval_media(
     """Poll MyGeotab for a MediaFile's status. Returns [media_file_dict] when Ready, else None."""
     credentials, server = _get_cached_session(business_id)
 
+    time_start = time.time()
     try:
         result = _geotab_rpc(
             server,
@@ -377,8 +392,10 @@ def get_retrieval_media(
             {"typeName": "MediaFile", "search": {"id": retrieval_id}},
             credentials,
         )
+        metrics.provider_request("geotab", "get_retrieval_media", "success", time.time() - time_start)
     except Exception as exc:
         logger.error(f"GeoTab Get[MediaFile] failed for id={retrieval_id}: {exc}")
+        metrics.provider_request("geotab", "get_retrieval_media", "failed", time.time() - time_start)
         return None
 
     if not result:
