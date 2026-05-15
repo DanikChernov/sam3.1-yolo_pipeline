@@ -1,0 +1,94 @@
+dry_run: false
+
+paths:
+  workspace_dir: ../workspace/dataset_pipeline
+  raw_images_dir: ../workspace/dataset_pipeline/raw/images
+  raw_videos_dir: ../workspace/dataset_pipeline/raw/videos
+  frames_dir: ../workspace/dataset_pipeline/derived/frames
+  manifests_dir: ../workspace/dataset_pipeline/intermediate/manifests
+  teacher_outputs_dir: ../workspace/dataset_pipeline/intermediate/teacher_outputs
+  export_dir: ../workspace/dataset_pipeline/exports
+  reports_dir: ../workspace/dataset_pipeline/reports
+  logs_dir: ../workspace/dataset_pipeline/logs
+
+ingest:
+  input_paths:
+    - ../data/raw
+  recursive: true
+  image_extensions: [".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"]
+  video_extensions: [".mp4", ".mov", ".avi", ".mkv", ".wmv", ".m4v", ".webm"]
+
+frame_extract:
+  enabled: true
+  fps: 2.0
+  every_n_frames: null
+  max_frames_per_video: null
+  image_extension: ".jpg"
+  jpeg_quality: 95
+  skip_existing: true
+
+teacher:
+  backend: sam3
+  model_name: sam3.1
+  predictor_factory: my_teacher.sam3_adapter:create_predictor
+  predict_method: predict
+  device: auto
+  source_sets: [raw_images, frames]
+  output_masks: true
+  output_boxes: true
+  skip_existing: true
+  init_kwargs:
+    load_from_hf: false
+    checkpoint_path: ../sam3.1_multiplex.pt
+    hf_repo_id: null
+    checkpoint_filename: null
+    bpe_path: ../checkpoints/bpe_simple_vocab_16e6.txt.gz
+    compile: false
+    enable_segmentation: true
+    enable_inst_interactivity: false
+    resolution: 1008
+    processor_confidence_threshold: 0.05
+    default_min_score: 0.05
+  predict_kwargs:
+    class_prompts:
+      person: ["person", "pedestrian"]
+      vehicle: ["car", "truck", "bus", "vehicle"]
+      bicycle: ["bicycle", "bike"]
+    min_score: 0.05
+
+filters:
+  classes: [person, vehicle, bicycle]
+  class_map:
+    car: vehicle
+    truck: vehicle
+    bus: vehicle
+    bike: bicycle
+  default_confidence_threshold: 0.35
+  class_confidence_thresholds:
+    person: 0.4
+    vehicle: 0.45
+  min_area_pixels: 64
+  nms_iou_threshold: 0.5
+  allow_empty_labels: false
+  min_polygon_points: 3
+  clip_boxes: true
+
+split:
+  train: 0.8
+  val: 0.1
+  test: 0.1
+  seed: 1337
+  group_by_source: true
+
+export:
+  task: both
+  dataset_name: midnight_teacher_dataset
+  dataset_yaml_name: dataset.yaml
+  segmentation_fallback_to_bbox: true
+  copy_images: true
+  clean_task_directories: true
+
+logging:
+  level: INFO
+  log_to_console: true
+  log_file: ../workspace/dataset_pipeline/logs/dataset_pipeline.log

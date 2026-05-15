@@ -1,0 +1,8 @@
+-r requirements.txt
+-r requirements-torch-windows.txt
+setuptools<81
+einops>=0.8
+psutil>=7
+pycocotools>=2.0.11
+triton-windows>=3.6; platform_system == "Windows"
+sam3==0.1.3

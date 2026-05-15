@@ -1,0 +1,16 @@
+.venv/
+.idea/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+workspace/
+validation_workspace/
+%TEMP%/
+
+*.pt
+*.pth
+
+Thumbs.db
+.DS_Store

@@ -1,0 +1,95 @@
+dry_run: false
+
+paths:
+  workspace_dir: ../validation_workspace/sam3_smoke
+  raw_images_dir: ../validation_workspace/sam3_smoke/raw/images
+  raw_videos_dir: ../validation_workspace/sam3_smoke/raw/videos
+  frames_dir: ../validation_workspace/sam3_smoke/derived/frames
+  manifests_dir: ../validation_workspace/sam3_smoke/intermediate/manifests
+  teacher_outputs_dir: ../validation_workspace/sam3_smoke/intermediate/teacher_outputs
+  export_dir: ../validation_workspace/sam3_smoke/exports
+  reports_dir: ../validation_workspace/sam3_smoke/reports
+  logs_dir: ../validation_workspace/sam3_smoke/logs
+
+ingest:
+  input_paths:
+    - ../validation_data/ultralytics_smoke/raw
+  recursive: true
+  image_extensions: [".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"]
+  video_extensions: [".mp4", ".mov", ".avi", ".mkv", ".wmv", ".m4v", ".webm"]
+
+frame_extract:
+  enabled: true
+  fps: 1.0
+  every_n_frames: null
+  max_frames_per_video: 1
+  image_extension: ".jpg"
+  jpeg_quality: 95
+  skip_existing: false
+
+teacher:
+  backend: sam3
+  model_name: sam3.1
+  predictor_factory: my_teacher.sam3_adapter:create_predictor
+  predict_method: predict
+  device: auto
+  source_sets: [raw_images, frames]
+  output_masks: true
+  output_boxes: true
+  skip_existing: false
+  init_kwargs:
+    load_from_hf: false
+    checkpoint_path: ../sam3.1_multiplex.pt
+    hf_repo_id: null
+    checkpoint_filename: null
+    bpe_path: ../checkpoints/bpe_simple_vocab_16e6.txt.gz
+    compile: false
+    enable_segmentation: true
+    enable_inst_interactivity: false
+    resolution: 1008
+    processor_confidence_threshold: 0.05
+    default_min_score: 0.05
+  predict_kwargs:
+    class_prompts:
+      person: ["person", "pedestrian"]
+      vehicle: ["car", "truck", "bus", "vehicle"]
+      bicycle: ["bicycle", "bike"]
+    min_score: 0.05
+
+filters:
+  classes: [person, vehicle, bicycle]
+  class_map:
+    car: vehicle
+    truck: vehicle
+    bus: vehicle
+    bike: bicycle
+  default_confidence_threshold: 0.25
+  class_confidence_thresholds:
+    person: 0.25
+    vehicle: 0.25
+    bicycle: 0.25
+  min_area_pixels: 64
+  nms_iou_threshold: 0.5
+  allow_empty_labels: false
+  min_polygon_points: 3
+  clip_boxes: true
+
+split:
+  train: 0.5
+  val: 0.25
+  test: 0.25
+  seed: 1337
+  group_by_source: true
+
+export:
+  task: segment
+  dataset_name: validation_sam3_smoke
+  dataset_yaml_name: dataset.yaml
+  segmentation_fallback_to_bbox: true
+  copy_images: true
+  clean_task_directories: true
+
+logging:
+  level: INFO
+  log_to_console: true
+  log_file: ../validation_workspace/sam3_smoke/logs/dataset_pipeline.log
