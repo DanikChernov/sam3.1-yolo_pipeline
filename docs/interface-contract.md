@@ -190,6 +190,19 @@ def download_video(descriptor: Any) -> Optional[str]:
     Caller is responsible for cleaning up the temp file and its parent directory.
     """
 
+def download_descriptor_from_media_item(
+    media_item: Dict,
+    business_id: uuid.UUID,
+) -> Any:
+    """
+    Extract the download descriptor from a raw media item returned by get_retrieval_media().
+    The returned value is passed directly to download_video():
+      - Samsara: URL string from media_item["urlInfo"]["url"]
+      - Motive:  URL string from media_item["download_url"]
+      - GeoTab:  dict {"id": ..., "business_id": ...} from media_item["_download_descriptor"]
+    Returns None if the descriptor cannot be extracted.
+    """
+
 def get_trajectory(
     vehicle_id: str,
     business_id: uuid.UUID,
@@ -258,7 +271,9 @@ Batch complete ({N} route(s), {N} vehicle(s)):
   out of {N} work orders
 ```
 
-### 4.5 HTTP Service (`POST /trigger`)
+### 4.5 HTTP Services
+
+#### `request_videos` — `POST /trigger`
 
 Endpoint is served by `src/request_videos_service.py`.
 
@@ -271,6 +286,16 @@ Endpoint is served by `src/request_videos_service.py`.
 | `207` | Batch completed, some items failed (`failed > 0`) |
 | `400` | Missing required fields, or no routes found for the date |
 | `500` | Unexpected internal error |
+
+#### `download_videos` — Health only
+
+Served by `src/download_videos_service.py`. This service has **no trigger endpoint** — it is invoked as a cron job (`python src/download_videos_service.py`) and runs `run_batch()` once then exits.
+
+| Endpoint | Method | Response |
+|---|---|---|
+| `/health` | GET | `{"status": "UP"}` 200 |
+| `/health/live` | GET | `{"status": "UP"}` 200 |
+| `/health/ready` | GET | `{"status": "UP"}` 200 |
 
 ### 4.6 Artifact Status Lifecycle
 
@@ -318,6 +343,7 @@ HTTP timeout for all provider API calls: **30 seconds** (`HTTP_TIMEOUT = 30` in 
 | `get_retrieval_media()` | ✓ | ✓ | ✓ |
 | `find_matching_video()` | ✓ | ✓ | ✓ |
 | `download_video()` | ✓ | ✓ | ✓ |
+| `download_descriptor_from_media_item()` | ✓ | ✓ | ✓ |
 | `get_trajectory()` | ✓ | ✓ | ✓ |
 | Low-res video stream | ✓ | — | — |
 | Session-based auth | — | — | ✓ |

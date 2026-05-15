@@ -46,12 +46,9 @@ from timezonefinder import TimezoneFinder
 
 from src.db import SessionArtifacts, SessionTrajectory, get_pending_video_artifacts
 from src.data_models import VideoArtifact
+from src.fleet_provider import get_provider
 from src.geo_utils import parse_geo_location_ewkb
 from src.gcs import upload_to_gcs, check_gcs_access, download_from_gcs
-from src.providers.samsara import (
-    get_retrieval_media,
-    download_video,
-)
 
 import warnings
 warnings.filterwarnings("ignore", category=FutureWarning, module="google")
@@ -394,16 +391,17 @@ def _download_and_upload_media_item(
     media_item: dict,
     file_path: str,
     quality_score: float,
+    business_id,
     dry_run: bool = False,
 ) -> Optional[Dict]:
     """Download a single media item, overlay timestamp, and upload to GCS.
 
     Returns a dict with video_info (duration_seconds, file_size_bytes) on success, or None on failure.
     """
-    url_info = media_item.get("urlInfo", {})
-    video_url = url_info.get("url")
-    if not video_url:
-        logger.error(f"Artifact {artifact.id}: no URL in media item")
+    provider = get_provider(business_id)
+    descriptor = provider.download_descriptor_from_media_item(media_item, business_id)
+    if not descriptor:
+        logger.error(f"Artifact {artifact.id}: no download descriptor in media item")
         return None
 
     if dry_run:
@@ -413,7 +411,7 @@ def _download_and_upload_media_item(
         )
         return {}
 
-    tmp_file = download_video(video_url)
+    tmp_file = provider.download_video(descriptor)
     if not tmp_file:
         logger.error(f"Artifact {artifact.id}: download failed for {file_path}")
         return None
@@ -470,7 +468,7 @@ def query_and_filter_retrieval_media(
         logger.debug(
             f"Artifact {artifact.id}: querying {rid_label}={rid} for vehicle={vehicle_id}"
         )
-        items = get_retrieval_media(rid, business_id=artifact.business_id)
+        items = get_provider(artifact.business_id).get_retrieval_media(rid, artifact.business_id)
         if items:
             media_items.extend(items)
 
@@ -605,7 +603,7 @@ def process_artifact(artifact: VideoArtifact, dry_run: bool = False) -> str:
             extra_inputs.append(camera_name)
 
         ok = _download_and_upload_media_item(
-            artifact, item, file_path, quality_score, dry_run
+            artifact, item, file_path, quality_score, artifact.business_id, dry_run
         )
         if ok:
             downloaded_any = True
@@ -1076,56 +1074,47 @@ def process_wo_group(
     return counts
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Poll, download, score, and manage video hierarchy for pending artifacts"
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Check availability but skip download/upload",
-    )
-    parser.add_argument(
-        "-w",
-        "--work-order",
-        type=str,
-        default=None,
-        help="Process only artifacts for this work order ID",
-    )
-    parser.add_argument(
-        "-v", "--verbose", action="store_true", help="Enable debug logging"
-    )
+def run_batch(
+    work_order_id: Optional[str] = None,
+    days: int = DEFAULT_DAYS_CUTOFF,
+    limit: int = DEFAULT_LIMIT,
+    dry_run: bool = False,
+) -> dict:
+    """
+    Core batch processing logic. Polls pending artifacts, downloads available
+    videos, scores them, and manages the video.mp4 hierarchy per Work Order.
 
-    args = parser.parse_args()
+    Args:
+        work_order_id: If set, process only artifacts for this work order.
+        days: How many days back to look for pending artifacts.
+        limit: Max number of artifacts to process in one run.
+        dry_run: Check availability but skip download/upload.
 
-    if args.verbose:
-        logging.getLogger().setLevel(logging.DEBUG)
-        _console_handler.setLevel(logging.DEBUG)
+    Returns:
+        Summary dict: {"downloaded": N, "unavailable": N, "failed": N,
+                       "total_artifacts": N, "total_work_orders": N}
 
-    # Pre-flight: check GCS access
-    bucket_name = os.getenv("VIDEO_BUCKET")
-    if not bucket_name and not args.dry_run:
-        logger.error("VIDEO_BUCKET environment variable is not set")
-        return 1
-
-    if not args.dry_run:
+    Raises:
+        RuntimeError: If VIDEO_BUCKET is unset or GCS is unreachable (unless dry_run).
+        RuntimeError: If the database is not configured.
+    """
+    if not dry_run:
+        bucket_name = os.getenv("VIDEO_BUCKET")
+        if not bucket_name:
+            raise RuntimeError("VIDEO_BUCKET environment variable is not set")
         bucket_status = check_gcs_access()
         if bucket_status != "connected":
-            logger.error(f"GCS bucket '{bucket_name}' not reachable: {bucket_status}")
-            return 1
+            raise RuntimeError(f"GCS bucket '{bucket_name}' not reachable: {bucket_status}")
 
-    # Get artifacts to process (requested + downloaded for scoring/selection)
-    if args.work_order:
-        # Query artifacts for a specific work order
+    if work_order_id:
         if not SessionArtifacts:
-            logger.error("Database not configured")
-            return 1
+            raise RuntimeError("Database not configured")
         db = SessionArtifacts()
         try:
             artifacts = (
                 db.query(VideoArtifact)
                 .filter(
-                    VideoArtifact.work_order_id == args.work_order,
+                    VideoArtifact.work_order_id == work_order_id,
                     VideoArtifact.status.in_(["requested", "downloaded"]),
                 )
                 .order_by(VideoArtifact.created_at.asc())
@@ -1133,29 +1122,20 @@ def main():
             )
         finally:
             db.close()
-        # Claim requested artifacts to prevent parallel processes from grabbing them
         requested_ids = [a.id for a in artifacts if str(a.status) == "requested"]
-        if requested_ids and not args.dry_run:
+        if requested_ids and not dry_run:
             _claim_artifacts(requested_ids)
-            # Update in-memory status for claimed artifacts
             for a in artifacts:
                 if str(a.status) == "requested":
                     a.status = "downloading"
     else:
-        # Get a subset of artifacts in `requested` status of size DEFAULT_LIMIT 
-        requested_artifacts = get_pending_video_artifacts(
-            days=DEFAULT_DAYS_CUTOFF, limit=DEFAULT_LIMIT
-        )
-        # Claim requested artifacts by marking them as "downloading"right away 
-        # to prevent parallel processes from grabbing them
+        requested_artifacts = get_pending_video_artifacts(days=days, limit=limit)
         requested_ids = [a.id for a in requested_artifacts]
-        if requested_ids and not args.dry_run:
+        if requested_ids and not dry_run:
             _claim_artifacts(requested_ids)
-            # Update in-memory status for claimed artifacts
-            for a in requested_artifacts: # TODO: do this in _claim_artifacts()
+            for a in requested_artifacts:  # TODO: do this in _claim_artifacts()
                 a.status = "downloading"
 
-        # Collect WO IDs from requested artifacts to pull in their downloaded siblings
         wo_ids = {str(a.work_order_id) for a in requested_artifacts}
         logger.info(f"Found {len(requested_artifacts)} requested artifacts across {len(wo_ids)} work orders")
         downloaded_artifacts = []
@@ -1173,8 +1153,6 @@ def main():
             finally:
                 db.close()
 
-
-        # Merge, dedup by artifact ID
         seen_ids = set()
         artifacts = []
         for a in requested_artifacts + downloaded_artifacts:
@@ -1184,19 +1162,9 @@ def main():
             else:
                 logger.warning(f"Duplicate artifact ID {a.id} in requested/downloaded merge!")
 
-    # Write artifact IDs to CSV when verbose mode is enabled
-    if args.verbose and requested_ids:
-        import csv
-        with open("artifact_id.csv", "w", newline="") as f:
-            writer = csv.writer(f)
-            writer.writerow(["artifact_id"])
-            for aid in requested_ids:
-                writer.writerow([aid])
-        logger.debug(f"Wrote {len(requested_ids)} artifact IDs to artifact_id.csv")
-
     if not artifacts:
         logger.info("No pending artifacts found")
-        return 0
+        return {"downloaded": 0, "unavailable": 0, "failed": 0, "total_artifacts": 0, "total_work_orders": 0}
 
     requested_count = sum(1 for a in artifacts if str(a.status) == "downloading")
     downloaded_count = sum(1 for a in artifacts if str(a.status) == "downloaded")
@@ -1205,7 +1173,6 @@ def main():
         f"({requested_count} requested, {downloaded_count} already downloaded)"
     )
 
-    # Group artifacts by work_order_id
     wo_groups: Dict[str, List[VideoArtifact]] = {}
     for artifact in artifacts:
         wo_id = str(artifact.work_order_id)
@@ -1215,24 +1182,92 @@ def main():
     cnt_unavailable = 0
     cnt_failed = 0
 
-    for wo_id, group_artifacts in tqdm(
-        wo_groups.items(),
-        desc="Processing work orders",
-        total=len(wo_groups),
-        disable=args.verbose,
-    ):
-        counts = process_wo_group(wo_id, group_artifacts, dry_run=args.dry_run)
+    for wo_id, group_artifacts in wo_groups.items():
+        counts = process_wo_group(wo_id, group_artifacts, dry_run=dry_run)
         cnt_downloaded += counts["downloaded"]
         cnt_unavailable += counts["unavailable"]
         cnt_failed += counts["failed"]
 
-    # Summary
     logger.info(
         f"\nDownload complete: {cnt_downloaded} downloaded, "
         f"{cnt_unavailable} unavailable, {cnt_failed} failed "
         f"out of {len(artifacts)} artifacts "
         f"across {len(wo_groups)} work order(s)"
     )
+
+    return {
+        "downloaded": cnt_downloaded,
+        "unavailable": cnt_unavailable,
+        "failed": cnt_failed,
+        "total_artifacts": len(artifacts),
+        "total_work_orders": len(wo_groups),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Poll, download, score, and manage video hierarchy for pending artifacts"
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Check availability but skip download/upload",
+    )
+    parser.add_argument(
+        "-w",
+        "--work-order",
+        type=str,
+        default=None,
+        help="Process only artifacts for this work order ID",
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=DEFAULT_DAYS_CUTOFF,
+        help=f"How many days back to look for pending artifacts (default: {DEFAULT_DAYS_CUTOFF})",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=DEFAULT_LIMIT,
+        help=f"Max artifacts to process in one run (default: {DEFAULT_LIMIT})",
+    )
+    parser.add_argument(
+        "-v", "--verbose", action="store_true", help="Enable debug logging"
+    )
+
+    args = parser.parse_args()
+
+    if args.verbose:
+        logging.getLogger().setLevel(logging.DEBUG)
+        _console_handler.setLevel(logging.DEBUG)
+
+    try:
+        result = run_batch(
+            work_order_id=args.work_order,
+            days=args.days,
+            limit=args.limit,
+            dry_run=args.dry_run,
+        )
+    except RuntimeError as e:
+        logger.error(str(e))
+        return 1
+
+    if args.verbose and result["total_artifacts"] > 0:
+        import csv
+        if args.work_order and SessionArtifacts:
+            db = SessionArtifacts()
+            try:
+                rows = db.query(VideoArtifact.id).filter(VideoArtifact.work_order_id == args.work_order).all()
+                requested_ids_for_csv = [r[0] for r in rows]
+            finally:
+                db.close()
+            with open("artifact_id.csv", "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["artifact_id"])
+                for aid in requested_ids_for_csv:
+                    writer.writerow([aid])
+            logger.debug(f"Wrote {len(requested_ids_for_csv)} artifact IDs to artifact_id.csv")
 
     return 0
 

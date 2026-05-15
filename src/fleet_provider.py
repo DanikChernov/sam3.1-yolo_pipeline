@@ -230,6 +230,18 @@ class FleetProvider(ABC):
         """Download video. descriptor comes from find_matching_video. Returns local file path."""
 
     @abstractmethod
+    def download_descriptor_from_media_item(
+        self, media_item: Dict, business_id: uuid.UUID
+    ) -> Any:
+        """Extract the download descriptor from a raw media item returned by get_retrieval_media.
+
+        The returned value is suitable for passing directly to download_video():
+          - Samsara / Motive: URL string
+          - GeoTab: dict {"id": ..., "business_id": ...}
+        Returns None if the descriptor cannot be extracted.
+        """
+
+    @abstractmethod
     def get_trajectory(
         self,
         vehicle_id: str,
@@ -260,6 +272,9 @@ class SamsaraProvider(FleetProvider):
     def download_video(self, descriptor):
         return samsara.download_video(descriptor)
 
+    def download_descriptor_from_media_item(self, media_item, business_id):
+        return media_item.get("urlInfo", {}).get("url")
+
     def get_trajectory(self, vehicle_id, business_id, start_time, end_time):
         return _get_trajectory_samsara(vehicle_id, business_id, start_time, end_time)
 
@@ -280,6 +295,9 @@ class MotiveProvider(FleetProvider):
     def download_video(self, descriptor):
         return motive.download_video(descriptor)
 
+    def download_descriptor_from_media_item(self, media_item, business_id):
+        return media_item.get("download_url")
+
     def get_trajectory(self, vehicle_id, business_id, start_time, end_time):
         return _get_trajectory_motive(vehicle_id, business_id, start_time, end_time)
 
@@ -299,6 +317,9 @@ class GeotabProvider(FleetProvider):
 
     def download_video(self, descriptor):
         return geotab.download_video(descriptor)
+
+    def download_descriptor_from_media_item(self, media_item, business_id):
+        return media_item.get("_download_descriptor")
 
     def get_trajectory(self, vehicle_id, business_id, start_time, end_time):
         return _get_trajectory_geotab(vehicle_id, business_id, start_time, end_time)
